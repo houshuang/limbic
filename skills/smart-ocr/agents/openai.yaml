@@ -1,0 +1,3 @@
+interface:
+  display_name: "Smart OCR"
+  short_description: "Faithful text from scans, PDFs and historical documents"
