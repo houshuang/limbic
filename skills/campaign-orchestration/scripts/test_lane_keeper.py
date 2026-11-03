@@ -1,7 +1,7 @@
 """Run: python3 skills/campaign-orchestration/scripts/test_lane_keeper.py"""
 import sys
 import datetime as dt
-import importlib.util, io, json, os, subprocess, tempfile, time, unittest
+import importlib.util, io, json, os, signal, subprocess, tempfile, time, unittest
 from unittest import mock
 from pathlib import Path
 
@@ -975,6 +975,32 @@ class RunawayTest(unittest.TestCase):
 
     def test_etime_parsing(self):
         self.assertEqual([lk.etime_seconds(s) for s in ('05', '01:02', '03:00:01', '02-01:00:00')], [5, 62, 10801, 176400])
+
+
+class DiskHookTest(unittest.TestCase):
+    """A slow disk hook (du over a large state tree) must not hold the tick: events wait behind it."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name)
+        (self.tmp / 'repo').mkdir()
+        cfg = self.tmp / 'coordinator.json'
+        cfg.write_text(json.dumps({'repo': str(self.tmp / 'repo'), 'campaigns': [], 'state': str(self.tmp / 'state'),
+                                   'disk_hooks': {'hourly': [['sleep', '5']]}}))
+        self.K = lk.Keeper(cfg)
+
+    def test_slow_hook_returns_at_once_and_is_not_started_twice(self):
+        t0 = time.time()
+        self.K.disk_hooks()
+        self.assertLess(time.time() - t0, 2)
+        pidfile = self.K.k / 'disk-hook-hourly.pid'
+        self.assertTrue(lk.alive(pidfile))
+        first = pidfile.read_text().split()[0]
+        self.addCleanup(lambda: os.killpg(int(first), signal.SIGTERM))
+        self.K.st['disk_hooks']['hourly'] = 0          # due again while the first is still running
+        self.K.disk_hooks()
+        self.assertEqual(pidfile.read_text().split()[0], first)
+        self.assertEqual(self.K.st['disk_hooks']['hourly'], 0)
 
 
 if __name__ == '__main__':

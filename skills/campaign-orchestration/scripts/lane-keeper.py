@@ -1435,16 +1435,22 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         for name, gap in due:
             if not H.get(name) or now() - D.get(name, 0) < gap:
                 continue
+            pidfile = self.k / f'disk-hook-{name}.pid'
+            if alive(pidfile):   # a du over a large tree can outlast the gap; never stack a second one
+                continue
             D[name] = now()
-            for argv in H[name]:
-                if self.dry:
-                    self.log(f'DISK-HOOK {name}: {" ".join(argv)}'); continue
-                try:
-                    r = subprocess.run(argv, cwd=self.repo, capture_output=True, text=True, timeout=1800,
-                                       env={**os.environ, 'PATH': PATH})
-                    self.log(f'DISK-HOOK {name} exit {r.returncode}: {" ".join(argv)[:120]} {r.stdout.strip()[-200:]}')
-                except (OSError, subprocess.TimeoutExpired) as e:
-                    self.log(f'ERROR disk hook {name}: {e!r}')
+            script = ' && '.join(shlex.join(argv) for argv in H[name])
+            if self.dry:
+                self.log(f'DISK-HOOK {name}: {script}'); continue
+            # Detached: a slow hook held the tick (and every event behind it) for up to 30 min (22:36 and 04:04, 3 Nov).
+            try:
+                with open(self.k / f'disk-hook-{name}.log', 'a') as out:
+                    p = subprocess.Popen(['/bin/sh', '-c', script], cwd=self.repo, stdout=out, stderr=subprocess.STDOUT,
+                                         stdin=subprocess.DEVNULL, start_new_session=True, env={**os.environ, 'PATH': PATH})
+                pidfile.write_text(f'{p.pid}\n')
+                self.log(f'DISK-HOOK {name} started pid {p.pid}: {script[:120]}')
+            except OSError as e:
+                self.log(f'ERROR disk hook {name}: {e!r}')
 
     def tick(self):
         lock = open(self.k / 'tick.lock', 'w')
