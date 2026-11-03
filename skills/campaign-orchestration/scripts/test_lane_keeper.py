@@ -1,7 +1,7 @@
 """Run: python3 skills/campaign-orchestration/scripts/test_lane_keeper.py"""
 import sys
 import datetime as dt
-import importlib.util, io, json, os, signal, subprocess, tempfile, time, unittest
+import importlib.util, io, json, os, re, signal, subprocess, tempfile, time, unittest
 from unittest import mock
 from pathlib import Path
 
@@ -806,8 +806,7 @@ class ClaudeEngineTest(unittest.TestCase):
         self.assertIn('claude',(self.C/'COST.md').read_text())
 
 
-class RunawayTest(unittest.TestCase):
-    """ORPHAN / STOPPED-BUT-RUNNING / STALE-PREVIEW / RESOURCE-FLOOR checks in the keeper tick."""
+class RunawayFixture:
     def setUp(self):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         self.tmp = Path(temp.name).resolve()
@@ -842,6 +841,9 @@ class RunawayTest(unittest.TestCase):
     def kinds(self, K):
         return [e['kind'] for e in K.st['events'].values()]
 
+
+class RunawayTest(RunawayFixture, unittest.TestCase):
+    """ORPHAN / STOPPED-BUT-RUNNING / STALE-PREVIEW / RESOURCE-FLOOR checks in the keeper tick."""
     def test_orphan_under_worktree_is_reported_not_reaped_by_default(self):
         self.proc(500, f'python3 tests/run_parallel.py'); self.cwd[500] = str(self.wt)
         self.proc(501, 'python3 tests/run_unit.py test_ui301', ppid=500, pgid=500)
@@ -1001,6 +1003,306 @@ class DiskHookTest(unittest.TestCase):
         self.K.disk_hooks()
         self.assertEqual(pidfile.read_text().split()[0], first)
         self.assertEqual(self.K.st['disk_hooks']['hourly'], 0)
+
+
+class ResourceFloorAckTest(RunawayFixture, unittest.TestCase):
+    """An acknowledged floor stays quiet until it gets worse; everything before the ack behaves as it did."""
+    HOUR = 1793743200.0   # on the hour, so T + minutes stays inside one hour key
+
+    def at(self, K, minutes, disk=None, swap=...):
+        if disk is not None: self.disk = disk
+        if swap is not ...: self.swap = swap
+        with mock.patch.object(lk, 'now', return_value=self.HOUR + minutes * 60):
+            self.scan(K)
+
+    def floors(self, K):
+        return sum(e['kind'] == 'RESOURCE-FLOOR' for e in K.st['events'].values())
+
+    def ack(self, K, minutes):
+        (K.k / 'HANDLED').write_text('seen\n')
+        t = self.HOUR + minutes * 60
+        os.utime(K.k / 'HANDLED', (t, t))
+        with mock.patch.object(lk, 'now', return_value=t):
+            K.clear_events({})
+
+    def test_unacked_floor_repeats_hourly_and_ack_silences_the_unchanged_value(self):
+        K = self.keeper()
+        self.at(K, 1, disk=20.5); self.at(K, 3)
+        self.assertEqual(self.floors(K), 1)
+        self.at(K, 61)
+        self.assertEqual(self.floors(K), 2)
+        self.ack(K, 62)
+        self.assertEqual(self.floors(K), 0)
+        for minutes in (64, 121, 181, 24 * 60 + 1):
+            self.at(K, minutes)
+        self.assertEqual(self.floors(K), 0)
+
+    def test_acked_floor_raises_again_only_after_a_full_gb_worse(self):
+        K = self.keeper()
+        self.at(K, 1, disk=20.5); self.ack(K, 2); self.at(K, 3)
+        self.at(K, 4, disk=19.6)
+        self.assertEqual(self.floors(K), 0)
+        self.at(K, 5, disk=19.5)
+        self.assertEqual(self.floors(K), 1)
+        self.at(K, 6); self.at(K, 7)
+        self.assertEqual(self.floors(K), 1)
+        self.at(K, 65)   # raised again and not acked: hourly, as any unacked floor
+        self.assertEqual(self.floors(K), 2)
+        self.ack(K, 66); self.at(K, 67)
+        self.at(K, 68, disk=18.6)
+        self.assertEqual(self.floors(K), 0)
+        self.at(K, 69, disk=18.5)
+        self.assertEqual(self.floors(K), 1)
+
+    def test_acked_swap_raises_again_after_a_full_gb_more_and_a_new_reason_raises_at_once(self):
+        K = self.keeper()
+        self.at(K, 1, disk=20.5, swap=1.0); self.ack(K, 2); self.at(K, 3)
+        self.at(K, 4, swap=21.0)
+        detail = [e['detail'] for e in K.st['events'].values() if e['kind'] == 'RESOURCE-FLOOR']
+        self.assertEqual(len(detail), 1)
+        self.assertIn('swap used 21.0 GB', detail[0])
+        self.ack(K, 5); self.at(K, 6)
+        self.at(K, 7, swap=21.9)
+        self.assertEqual(self.floors(K), 0)
+        self.at(K, 8, swap=22.0)
+        self.assertEqual(self.floors(K), 1)
+
+    def test_recovery_above_the_floor_resets_the_ack(self):
+        K = self.keeper()
+        self.at(K, 1, disk=20.5); self.ack(K, 2); self.at(K, 3)
+        self.at(K, 4, disk=35.0)
+        self.at(K, 5, disk=20.5)
+        self.assertEqual(self.floors(K), 1)
+
+    def test_recovery_of_one_reason_resets_only_that_reason(self):
+        K = self.keeper()
+        self.at(K, 1, disk=20.5, swap=21.0); self.ack(K, 2); self.at(K, 3)
+        self.at(K, 4, swap=5.0)
+        self.assertEqual(self.floors(K), 0)
+        self.at(K, 5, swap=21.0)
+        self.assertEqual(self.floors(K), 1)
+
+    def test_a_reason_no_event_reported_is_not_covered_by_the_ack(self):
+        K = self.keeper()
+        self.at(K, 1, disk=20.5, swap=1.0)
+        self.at(K, 2, swap=25.0)                      # same hour: no raise yet
+        self.ack(K, 3); self.at(K, 4)
+        self.assertEqual(self.floors(K), 1)
+        self.assertIn('swap used 25.0 GB', next(iter(K.st['events'].values()))['detail'])
+
+    def test_a_fall_no_event_reported_is_not_covered_by_the_ack(self):
+        K = self.keeper()
+        self.at(K, 1, disk=20.5)
+        self.at(K, 2, disk=15.0)                      # same hour: no raise yet
+        self.ack(K, 3); self.at(K, 4)
+        self.assertEqual(self.floors(K), 1)
+        self.assertIn('free disk 15.0 GB', next(iter(K.st['events'].values()))['detail'])
+
+    def test_a_value_hovering_at_the_floor_raises_once(self):
+        K = self.keeper()
+        self.at(K, 1, disk=29.9); self.ack(K, 2); self.at(K, 3)
+        for minutes in range(10, 200, 10):
+            self.at(K, minutes, disk=30.1 if minutes % 20 else 29.9)
+        self.assertEqual(self.floors(K), 0)
+        self.at(K, 201, disk=30.1); self.ack(K, 202); self.at(K, 203); self.at(K, 261, disk=29.9)
+        self.assertEqual(self.floors(K), 0)
+        self.at(K, 262, disk=31.0); self.at(K, 263, disk=29.9)   # cleared by a full GB: a real new breach
+        self.assertEqual(self.floors(K), 1)
+
+    def test_an_unreadable_swap_does_not_reset_its_ack(self):
+        K = self.keeper()
+        self.at(K, 1, swap=21.0); self.ack(K, 2); self.at(K, 3)
+        self.at(K, 4, swap=None); self.at(K, 61, swap=21.0)
+        self.assertEqual(self.floors(K), 0)
+        self.at(K, 62, swap=22.0)
+        self.assertEqual(self.floors(K), 1)
+
+    def test_real_mac_floor_is_raised_and_starts_a_coordinator_until_acked(self):
+        K = self.keeper(disk_floor_gb=30, swap_ceiling_gb=20)
+        self.at(K, 1, disk=28.8, swap=21.5)
+        detail = next(iter(K.st['events'].values()))['detail']
+        self.assertIn('free disk 28.8 GB < 30 GB; swap used 21.5 GB > 20 GB', detail)
+        with mock.patch.object(K, 'coordinator_live', return_value=None), mock.patch.object(lk.subprocess, 'Popen'):
+            K.maybe_start_coordinator()
+        self.assertEqual(K.st['coordinator']['starts'], 1)
+        self.ack(K, 2); self.at(K, 3); self.at(K, 63)
+        self.assertEqual(self.floors(K), 0)
+        self.at(K, 64, disk=27.8)
+        self.assertEqual(self.floors(K), 1)
+
+
+class AlifEventsTest(unittest.TestCase):
+    """The real alif keeper.json, EVENTS and state.json, read by the Mac keeper's real pull over a local ssh stand-in."""
+    FIXTURES = Path(__file__).with_name('fixtures') / 'alif-keeper'
+    HANDLED_AT = 1793743702   # mtime of alif's HANDLED: 22:08 UTC, after the 22:00:32 floor
+    T0 = 1793743800.0
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name).resolve()
+        self.alif = self.tmp / 'srv'
+        for sub in ('code', 'campaign-research', 'keeper'):
+            (self.alif / sub).mkdir(parents=True)
+        self.alif_cfg = self.alif / 'keeper.json'
+        self.alif_cfg.write_text(self.real('keeper.json'))
+        self.keeper_dir = self.alif / 'keeper'
+        (self.keeper_dir / 'EVENTS').write_text(self.real('EVENTS'))
+        (self.keeper_dir / 'state.json').write_text(self.real('state.json'))
+        (self.keeper_dir / 'HANDLED').write_text('Known: 20.5 GB unchanged\n')
+        os.utime(self.keeper_dir / 'HANDLED', (self.HANDLED_AT, self.HANDLED_AT))
+        self.offset = (self.keeper_dir / 'EVENTS').stat().st_size
+
+        repo = self.tmp / 'mac' / 'repo'; repo.mkdir(parents=True)
+        mac = json.loads((self.FIXTURES / 'mac-coordinator.json').read_text())
+        mac['remote_events'][0]['path'] = str(self.keeper_dir / 'EVENTS')
+        mac.update(repo=str(repo), campaigns=[], state=str(self.tmp / 'mac' / 'state'))
+        self.mac_cfg = self.tmp / 'mac' / 'coordinator.json'
+        self.mac_cfg.write_text(json.dumps(mac))
+        K = lk.Keeper(self.mac_cfg)
+        K.st['remote'][f'alif:{self.keeper_dir}/EVENTS'] = {'offset': self.offset}
+        K.save()
+        self.mac_keeper_dir = K.k
+
+        bin_dir = self.tmp / 'bin'; bin_dir.mkdir()
+        (bin_dir / 'ssh').write_text('#!/bin/sh\nwhile [ "$1" = "-o" ]; do shift 2; done\nshift\nexec sh -c "$1"\n')
+        (bin_dir / 'stat').write_text('#!/bin/sh\ndate +%s\n')   # alif's GNU stat -c %Y: its heartbeat is fresh
+        for tool in ('ssh', 'stat'):
+            (bin_dir / tool).chmod(0o755)
+        self.path = f'{bin_dir}:{os.environ["PATH"]}'
+        patcher = mock.patch.dict(os.environ, {'PATH': self.path})
+        patcher.start(); self.addCleanup(patcher.stop)
+
+    def real(self, name):
+        return (self.FIXTURES / name).read_text().replace('/srv/agents/skard', str(self.alif))
+
+    def alif_tick(self, t, disk=20.5):
+        K = lk.Keeper(self.alif_cfg)
+        with mock.patch.object(lk, 'now', return_value=t), mock.patch.object(lk, 'ps_table', return_value={}), \
+             mock.patch.object(lk, 'disk_free_gb', return_value=disk), mock.patch.object(lk, 'swap_used_gb', return_value=0.0), \
+             mock.patch.object(lk, 'top_processes', return_value='1 2242M uvicorn'), \
+             mock.patch.object(lk, 'largest_dirs', return_value='none'):
+            K.runaways()
+            K.clear_events({})
+            K.maybe_start_coordinator()
+            K.save()
+        return K
+
+    def mac_tick(self, t):
+        K = lk.Keeper(self.mac_cfg)
+        with mock.patch.object(lk, 'now', return_value=t), mock.patch.object(K, 'coordinator_live', return_value=None):
+            K.clear_events(K.pull_remote())
+            with mock.patch.object(lk.subprocess, 'Popen') as popen:   # only the coordinator's start; ssh is the stand-in on PATH
+                K.maybe_start_coordinator()
+            K.save()
+        return K, popen
+
+    def new_lines(self):
+        return (self.keeper_dir / 'EVENTS').read_bytes()[self.offset:].decode()
+
+    def cli(self, *args):
+        return subprocess.run(['/usr/bin/python3', str(lk.SCRIPTS / 'lane-keeper.py'), *args], capture_output=True, text=True,
+                              timeout=30, env={**os.environ, 'PATH': self.path})
+
+    def test_configured_zero_is_silent_while_a_real_hourly_limit_still_raises(self):
+        K = lk.Keeper(self.alif_cfg)
+        K.event(K.k, 'JOB-FAILED', 'an actionable event on alif', key='job')
+        K.save()
+        self.assertEqual(json.loads(self.alif_cfg.read_text())['coordinator']['max_starts_per_day'], 0)
+        K = self.alif_tick(self.T0)
+        self.assertEqual([e['kind'] for e in K.st['events'].values()], ['JOB-FAILED'])
+        self.assertNotIn('COORDINATOR-RATE-LIMIT', self.new_lines())
+
+        M = lk.Keeper(self.mac_cfg)
+        M.event(M.k, 'JOB-FAILED', 'an actionable event on the Mac', key='job')
+        M.st['coordinator']['hour_starts'] = [self.T0 - 60] * 6
+        with mock.patch.object(lk, 'now', return_value=self.T0), mock.patch.object(M, 'coordinator_live', return_value=None):
+            M.maybe_start_coordinator()
+        self.assertIn('COORDINATOR-RATE-LIMIT', [e['kind'] for e in M.st['events'].values()])
+
+    def test_acked_unchanged_floor_stays_quiet_across_hours_on_both_machines(self):
+        for hours in (0, 1, 2, 30):
+            self.alif_tick(self.T0 + hours * 3600)
+            M, popen = self.mac_tick(self.T0 + hours * 3600 + 30)
+            self.assertEqual(self.new_lines(), '')
+            self.assertEqual(M.st['events'], {})
+            popen.assert_not_called()
+
+    def test_worse_floor_reaches_the_mac_and_clears_through_the_printed_command(self):
+        self.alif_tick(self.T0)
+        self.alif_tick(self.T0 + 120, disk=19.5)
+        self.assertEqual(re.findall(r'^\S+ \S+ (\S+)', self.new_lines(), re.M), ['RESOURCE-FLOOR'])
+
+        M, popen = self.mac_tick(self.T0 + 150)
+        self.assertEqual([(e['kind'], e['lane']) for e in M.st['events'].values()],
+                         [('RESOURCE-FLOOR', f'alif:{self.keeper_dir}')])
+        popen.assert_called_once()
+        prompt = (M.k / 'coordinator-prompt.txt').read_text()
+        printed = f'{lk.SCRIPTS / "lane-keeper.py"} ack alif:{self.keeper_dir} '
+        self.assertIn(printed, prompt)
+
+        refused = self.cli('ack', str(self.mac_keeper_dir), 'looked at it')
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        self.assertIn(printed, refused.stdout + refused.stderr)
+        self.assertFalse((self.mac_keeper_dir / 'HANDLED').exists())
+
+        forwarded = self.cli('ack', f'alif:{self.keeper_dir}', 'known; disk owner has it')
+        self.assertEqual(forwarded.returncode, 0, forwarded.stderr)
+        self.assertIn('known; disk owner has it', (self.keeper_dir / 'HANDLED').read_text())
+        ack_at = self.T0 + 200
+        os.utime(self.keeper_dir / 'HANDLED', (ack_at, ack_at))
+        self.alif_tick(self.T0 + 240, disk=19.5)
+        M, popen = self.mac_tick(self.T0 + 270)
+        self.assertEqual(M.st['events'], {})
+        popen.assert_not_called()
+
+        self.alif_tick(self.T0 + 3600, disk=19.5)
+        self.assertEqual(self.new_lines().count('RESOURCE-FLOOR'), 1)
+
+    def test_real_events_lines_map_to_the_printed_ack_path_and_clear_with_alif(self):
+        self.alif_tick(self.T0)
+        M = lk.Keeper(self.mac_cfg)
+        M.st['remote'][f'alif:{self.keeper_dir}/EVENTS'] = {'offset': 0}
+        pending = M.pull_remote()
+        kinds = [(e['kind'], e['lane'], e['name']) for e in M.st['events'].values()]
+        floor = ('RESOURCE-FLOOR', f'alif:{self.keeper_dir}', 'alif:machine')
+        rate = ('COORDINATOR-RATE-LIMIT', f'alif:{self.keeper_dir}', 'alif:coordinator')
+        self.assertEqual(kinds, [floor, rate] * 3)
+        self.assertIn('free disk 20.5 GB < 30 GB', next(iter(M.st['events'].values()))['detail'])
+        M.save()
+        refused = self.cli('ack', str(self.mac_keeper_dir), 'looked at it')
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        self.assertEqual(refused.stdout.count(f'ack alif:{self.keeper_dir} '), 1)
+        M.clear_events(pending)
+        self.assertEqual(M.st['events'], {})
+
+    def test_local_ack_flag_works_in_any_position_and_names_what_it_clears(self):
+        self.alif_tick(self.T0)
+        self.alif_tick(self.T0 + 120, disk=19.5)
+        M, _ = self.mac_tick(self.T0 + 150)
+        M.event(M.k, 'RESOURCE-FLOOR', 'free disk 28.8 GB < 30 GB', key='mac-floor', name='machine')
+        M.save()
+        done = self.cli('ack', '--local-only', str(self.mac_keeper_dir), 'the', 'floor')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('RESOURCE-FLOOR machine', done.stdout)
+        self.assertNotIn('alif', done.stdout)
+        self.assertTrue((self.mac_keeper_dir / 'HANDLED').read_text().endswith(' the floor\n'))
+        remote = self.cli('ack', f'alif:{self.keeper_dir}', '--local-only', 'note')
+        self.assertEqual(remote.returncode, 0, remote.stderr)
+        self.assertNotIn('--local-only', (self.keeper_dir / 'HANDLED').read_text())
+
+    def test_local_ack_with_remote_events_can_be_scoped_to_this_machine_and_lanes_are_unaffected(self):
+        self.alif_tick(self.T0)
+        self.alif_tick(self.T0 + 120, disk=19.5)
+        self.mac_tick(self.T0 + 150)
+        lane = self.tmp / 'mac' / 'lane'; lane.mkdir()
+        self.assertEqual(self.cli('ack', str(lane), 'lane note').returncode, 0)
+        self.assertFalse((self.mac_keeper_dir / 'HANDLED').exists())
+
+        self.assertEqual(self.cli('ack', str(self.mac_keeper_dir), 'the Mac floor').returncode, 2)
+        self.assertFalse((self.mac_keeper_dir / 'HANDLED').exists())
+        scoped = self.cli('ack', str(self.mac_keeper_dir), '--local-only', 'the', 'Mac', 'floor')
+        self.assertEqual(scoped.returncode, 0, scoped.stderr)
+        self.assertTrue((self.mac_keeper_dir / 'HANDLED').read_text().endswith(' the Mac floor\n'))
 
 
 if __name__ == '__main__':

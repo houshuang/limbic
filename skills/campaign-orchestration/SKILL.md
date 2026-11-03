@@ -77,7 +77,7 @@ Read this before launching worker lanes, and add to it after every incident
   keeps its engine until it ends. Switching back to Codex has no such bridge: the keeper reports ENDED; relaunch.
 - The keeper also watches for runaways each tick: ORPHAN (pid-1 processes under a lane root older than 30 min),
   STOPPED-BUT-RUNNING (a STOPped lane's driver alive 10 min later), STALE-PREVIEW (local.mjs and similar older than
-  6 h with no live session ancestor) and RESOURCE-FLOOR (disk < 30 GB free or swap > 20 GB, hourly, with top processes
+  6 h with no live session ancestor) and RESOURCE-FLOOR (disk < 30 GB free or swap > 20 GB, hourly until acked, then only for a new reason or a full GB worse than at the ack; clearing the limit by a full GB resets it; with top processes
   and the largest `disk_watch` dirs). Reporting only, until `"reap_orphans": true` in .coordinator.json; config keys are
   in lane-keeper.py's docstring. Sessions, coordinator.pid and tracked lane pid / driver.pid trees are never reaped.
 - costguard.py reads Codex token_count records only. Claude lanes are listed as skipped in COST.md and never
@@ -228,8 +228,9 @@ watcher processes were running the next morning.
   `max_starts_per_day: 0` (the Mac is the only coordinator), `detach: systemd-run --scope` with `KillMode=process` (else lanes die with the tick), batched `notify` mail ≤1/30 min.
   Linux has no file birth time, so launch.sh/resume.sh write `session-at`; drive-loop.sh is bash, sleepsafe from `$SLEEPSAFE`.
 - The Mac keeper mirrors it through `remote_events` in `.coordinator.json` (`ssh alif-ts`, byte offset in state.json):
-  events show as `alif:<lane>`; `lane-keeper.py ack alif-ts:/srv/agents/skard/campaign-research/<lane> "<note>"` writes
-  HANDLED there, and the mirrored event clears once the alif keeper has cleared it. Update alif with `git -C /srv/agents/skard/limbic pull`.
+  events show as `alif:<lane>`; `lane-keeper.py ack alif:/srv/agents/skard/keeper "<note>"` (or `…/campaign-research/<lane>`) writes
+  HANDLED there, and the mirrored event clears once the alif keeper has cleared it. A local ack of a keeper folder refuses while
+  such events are pending and prints these commands; `--local-only` acks only that machine's events. `max_starts_per_day: 0` raises no rate-limit event. Update alif with `git -C /srv/agents/skard/limbic pull`.
 
 - **Code review requests are per lane** (2 Nov 2026): a lane writes `REVIEW-REQUEST.md` in its own campaign lane folder and gets a Fable `REVIEW.md` beside it within minutes (`overseer.py review`, launchd every 2 min, up to `review_parallel` at once, folders matched by `overseer.review_globs`). Never share one request file between lanes: on 2 Nov two lanes overwrote each other and one would have read the other's verdict.
 

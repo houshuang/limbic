@@ -1,0 +1,30 @@
+{
+ "coordinator": {
+  "max_starts_per_day": 120,
+  "min_gap_minutes": 3,
+  "engine": "claude",
+  "info_kinds": [
+   "HEAVY-WAIT",
+   "QUIET",
+   "ORPHAN",
+   "STOPPED-BUT-RUNNING",
+   "STALE-PREVIEW",
+   "BUDGET-HOLD",
+   "BUDGET-OK",
+   "AUTONOMY-ENDING",
+   "AUTONOMY-EXPIRED",
+   "COORDINATOR-RATE-LIMIT",
+   "PARKED-STALE",
+   "DRIVER-OWNER"
+  ]
+ },
+ "remote_events": [
+  {
+   "ssh": "alif",
+   "path": "/srv/agents/skard/keeper/EVENTS",
+   "prefix": "alif"
+  }
+ ],
+ "disk_floor_gb": 30,
+ "swap_ceiling_gb": 20
+}

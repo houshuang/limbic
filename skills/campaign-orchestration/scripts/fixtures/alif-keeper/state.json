@@ -1,0 +1,16 @@
+{
+ "events": {},
+ "coordinator": {
+  "day": "2026-11-03",
+  "starts": 0,
+  "hour_starts": []
+ },
+ "runaways": {
+  "resource|2026110320": 1793736042.8271866,
+  "resource|2026110321": 1793739607.322434,
+  "resource|2026110322": 1793743232.0909488
+ },
+ "lanes": {},
+ "remote": {},
+ "notify": {}
+}

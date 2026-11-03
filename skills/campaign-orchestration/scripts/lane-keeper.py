@@ -76,7 +76,9 @@ Runaway checks (each tick; events are reported once per process, under the keepe
   STOPPED-BUT-RUNNING  a lane with STOP whose driver.pid (or its sleepsafe) still runs 10 min after STOP
   STALE-PREVIEW        a preview server ("preview_patterns", default local.mjs / wrangler dev / http.server) in the repo,
                        older than preview_age_hours (6), with no live claude/codex/tmux/sshd/login ancestor
-  RESOURCE-FLOOR       free disk < disk_floor_gb (30) or swap used > swap_ceiling_gb (20); at most once an hour, with the
+  RESOURCE-FLOOR       free disk < disk_floor_gb (30) or swap used > swap_ceiling_gb (20); at most once an hour until acked,
+                       then only for a new reason or one a full GB worse than at the ack; clearing the limit by a full
+                       GB resets it. With the
                        top 5 processes by memory and the largest dirs one level under each "disk_watch" path
   "reap_orphans": true reaps the first three (SIGTERM, SIGKILL after reap_grace_seconds, 10) and logs each pid, its
                        footprint and argv. Never reaped: the keeper's own tree, claude/codex sessions and their trees,
@@ -1102,6 +1104,8 @@ class Keeper:
         info = set(c.get('info_kinds', INFO_KINDS))
         if not any(e.get('kind') not in info for e in pending.values()):
             return
+        if c.get('max_starts_per_day') == 0:   # an explicit no-coordinator setting (a remote keeper), not a limit that was hit
+            return
         live = self.coordinator_live()
         if live:
             return
@@ -1125,13 +1129,12 @@ class Keeper:
                 (self.k / 'COORDINATOR-STUCK.md').write_text(f'{stamp()}: these events survived two coordinator runs:\n\n'
                                                             + '\n'.join(f'- {pending[k]["kind"]} {pending[k]["lane"]}: {pending[k]["detail"]}' for k in keys) + '\n')
             return
-        # A configured zero remains an explicit no-coordinator setting (e.g. a remote keeper).
         starts = [t for t in S.get('hour_starts', []) if now() - 3600 < t <= now()]
         S['hour_starts'] = starts
         tokens = self.coordinator_hour_tokens()
         limit_starts = c.get('max_starts_per_hour', 6)
         limit_tokens = c.get('max_tokens_per_hour', 15_000_000)
-        if c.get('max_starts_per_day') == 0 or len(starts) >= limit_starts or tokens >= limit_tokens:
+        if len(starts) >= limit_starts or tokens >= limit_tokens:
             reason = f'coordinator hourly budget: {len(starts)}/{limit_starts} starts, {tokens}/{limit_tokens} tokens; actionable events pending'
             self.event(self.k, 'COORDINATOR-RATE-LIMIT', reason, key=f'coordinator-rate|{int(now() // 3600)}', name='coordinator')
             return
@@ -1139,8 +1142,10 @@ class Keeper:
         S['same'] = S.get('same', 0) + 1 if keys == S.get('last_keys') else 1
         S.update(last=now(), last_keys=keys, starts=S['starts'] + 1, stuck_noted=False)
         handover = self.handover()
-        events = '\n'.join(f'- {e["kind"]} {e["lane"]}: {e["detail"]}' for e in pending.values())
         script = SCRIPTS / 'lane-keeper.py'
+        remote = remote_ack_lanes(pending)
+        events = '\n'.join(f'- {e["kind"]} {e["lane"]}: {e["detail"]}' + (f'\n  clears only with: {ack_command(e["lane"])}' if e['lane'] in remote else '')
+                           for e in pending.values())
         out = self.k / f'coordinator-{time.strftime("%Y%m%d-%H%M")}.log'
         sid = str(uuid.uuid4())
         session_file = out.with_name(out.stem+'-'+sid[:8]+'.session')
@@ -1161,7 +1166,8 @@ Pending events (also in {self.k / 'EVENTS'}):
 
 Handle each event: scope any integration executor to one checkpoint or one failure class; park errors with their reason and continue other work. Never assign the whole unfinished queue to a single fragile executor. Integrate READY checkpoints by the repository's integration rules, review DONE files (a DONE before \
 the queue is exhausted is a failure: resume or relaunch the lane), fix or relaunch failed drivers. After handling a \
-lane run `python3 {script} ack <lane-dir> "<one line: what you did>"`, or write RETIRED there with the reason.
+lane run `python3 {script} ack <lane-dir> "<one line: what you did>"`, or write RETIRED there with the reason. An event of another \
+machine clears only when that machine's keeper drops it, so use its host-prefixed path as printed above; acking {self.k} does not clear it.
 Git safety: integrate in a worktree you create for it, with the repository's lane command (AGENTS.md; thin lanes), \
 never a bare `git worktree add` of the whole repo: six full 8 GB recovery checkouts filled the disk on 1 Nov. Remove \
 the worktree when its work is integrated. If you must use the main checkout, run `git status` there \
@@ -1396,16 +1402,46 @@ retire refuses an over-long or run-together handover, so fix it and retire again
                 continue
             if self.runaway_event(seen, 'ORPHAN', p, table[p], f'cwd={cwd.get(p, "?")}', reap) and reap:
                 self.reap(table, p, protected, 'ORPHAN')
-        # RESOURCE-FLOOR
+        self.resource_floor(seen, table, c)
+
+    def resource_floor(self, seen, table, c):
+        """Unacked: at most hourly. Acked: quiet until a reason is new or a full GB worse than at the ack.
+        An ack covers only what an event reported. A reason leaves the acked values once it clears its limit by a
+        full GB, so a value hovering at the limit raises once rather than on every crossing."""
         free, swap = disk_free_gb(self.repo), swap_used_gb()
         floor, ceiling = c.get('disk_floor_gb', 30), c.get('swap_ceiling_gb', 20)
-        reasons = ([f'free disk {free:.1f} GB < {floor} GB'] if free < floor else []) + \
-                  ([f'swap used {swap:.1f} GB > {ceiling} GB'] if swap is not None and swap > ceiling else [])
-        key = f'resource|{time.strftime("%Y%m%d%H")}'
-        if reasons and key not in seen:
-            seen[key] = now()
-            self.event(self.k, 'RESOURCE-FLOOR', '; '.join(reasons) + f'; top: {top_processes(table)}; largest: '
-                       f'{largest_dirs(c.get("disk_watch", []))}', key=f'runaway|{key}', name='machine')
+        reasons, measured = [], {}
+        if free < floor:
+            reasons.append(f'free disk {free:.1f} GB < {floor} GB'); measured['disk'] = free
+        if swap is not None and swap > ceiling:
+            reasons.append(f'swap used {swap:.1f} GB > {ceiling} GB'); measured['swap'] = swap
+        F = self.st.get('resource_floor')
+        if F is None:   # state written before acks were remembered: its last raise is in the hourly keys
+            F = self.st['resource_floor'] = {'raised': max((t for k, t in seen.items() if k.startswith('resource|')), default=0), 'acked': {}}
+        unacked = F['raised'] > 0 and self.acked(self.k) <= F['raised']
+        if F['raised'] > 0 and not unacked:
+            kept = {k: v for k, v in F['acked'].items() if k not in measured}
+            reported = F.pop('reported', None)
+            if reported is None:   # raised before reports were stored: the migrated ack covers today's values
+                F['acked'] = {**kept, **measured}
+            else:
+                current = {'disk': free, 'swap': swap}
+                better = {'disk': max, 'swap': min}
+                F['acked'] = {**kept, **{k: v if current[k] is None else better[k](v, current[k]) for k, v in reported.items()}}
+            F['raised'] = 0
+        cleared = {'disk': free >= floor + 1, 'swap': swap is not None and swap <= ceiling - 1}
+        F['acked'] = {k: v for k, v in F['acked'].items() if not cleared[k]}
+        A = F['acked']
+        due = 'disk' in measured and ('disk' not in A or A['disk'] - measured['disk'] >= 1) or \
+              'swap' in measured and ('swap' not in A or measured['swap'] - A['swap'] >= 1)
+        hour = f'resource|{time.strftime("%Y%m%d%H", time.localtime(now()))}'
+        if not reasons or (unacked and hour in seen) or not (unacked or due):
+            return
+        key = f'{hour}|{int(now())}' if hour in seen else hour
+        seen[hour] = F['raised'] = now()
+        F['reported'] = dict(measured)
+        self.event(self.k, 'RESOURCE-FLOOR', '; '.join(reasons) + f'; top: {top_processes(table)}; largest: '
+                   f'{largest_dirs(c.get("disk_watch", []))}', key=f'runaway|{key}', name='machine')
 
     def running_lanes(self):
         return [d for _, ds in self.lanes() for d in ds if alive(d / 'pid') or any(alive(p / 'driver.pid') for p in driver_dirs(d))]
@@ -1497,6 +1533,15 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         self.save()
 
 
+def remote_ack_lanes(events):
+    """Host-prefixed lanes of mirrored events that an ack can clear; REMOTE-STALE clears with the remote heartbeat."""
+    return sorted({e['lane'] for k, e in events.items() if k.startswith('remote|') and e.get('kind') != 'REMOTE-STALE'})
+
+
+def ack_command(lane):
+    return f'python3 {shlex.quote(str(SCRIPTS / "lane-keeper.py"))} ack {shlex.quote(lane)} "<what you did>"'
+
+
 def main():
     args = sys.argv[1:]
     mode = args.pop(0) if args else 'status'
@@ -1505,6 +1550,9 @@ def main():
         i = args.index('--config'); cfg = Path(args[i + 1]); del args[i:i + 2]
     dry = '--dry-run' in args
     if mode == 'ack':
+        local_only = '--local-only' in args
+        if local_only:
+            args.remove('--local-only')
         host, sep, rpath = args[0].partition(':')
         if sep and rpath.startswith('/') and '/' not in host:
             note = shlex.quote(f'{stamp()} {" ".join(args[1:])}')
@@ -1512,8 +1560,21 @@ def main():
             print(f'acked {host}:{Path(rpath).name}' if r.returncode == 0 else f'ack failed on {host} (exit {r.returncode})')
             sys.exit(r.returncode)
         d = Path(args[0]).resolve()
+        try:
+            mirrored = json.loads((d / 'state.json').read_text()).get('events', {})
+        except (OSError, ValueError):
+            mirrored = {}
+        lanes = remote_ack_lanes(mirrored)
+        if lanes and not local_only:
+            print(f'ack refused: {d} has events of another machine, and an ack here does not clear them. Run:')
+            print('\n'.join(f'  {ack_command(lane)}' for lane in lanes))
+            print("If you only mean this machine's events, add --local-only.")
+            sys.exit(2)
         (d / 'HANDLED').write_text(f'{stamp()} {" ".join(args[1:])}\n')
         print(f'acked {d.name}')
+        for k, e in mirrored.items():
+            if not k.startswith('remote|'):
+                print(f'  clears {e["kind"]} {e.get("name", "")}: {str(e.get("detail", ""))[:120]}')
         return
     K = Keeper(cfg, dry)
     if mode == 'tick':

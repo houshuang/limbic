@@ -1,0 +1,24 @@
+{
+  "name": "skard-alif",
+  "repo": "/srv/agents/skard/code",
+  "campaigns": [
+    "/srv/agents/skard/campaign-research"
+  ],
+  "state": "/srv/agents/skard",
+  "handover_glob": "*HANDOVER*.md",
+  "coordinator": {
+    "max_starts_per_day": 0,
+    "min_gap_minutes": 10
+  },
+  "detach": [
+    "systemd-run",
+    "--scope",
+    "--quiet",
+    "--collect"
+  ],
+  "notify_disabled": "owner 30 Oct: no notify emails",
+  "budget": {
+    "enabled": true,
+    "source": "holds"
+  }
+}
