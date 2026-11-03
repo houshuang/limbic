@@ -1439,7 +1439,7 @@ retire refuses an over-long or run-together handover, so fix it and retire again
             if alive(pidfile):   # a du over a large tree can outlast the gap; never stack a second one
                 continue
             D[name] = now()
-            script = ' && '.join(shlex.join(argv) for argv in H[name])
+            script = '; '.join(shlex.join(argv) for argv in H[name])   # each runs whatever the previous returned
             if self.dry:
                 self.log(f'DISK-HOOK {name}: {script}'); continue
             # Detached: a slow hook held the tick (and every event behind it) for up to 30 min (22:36 and 04:04, 3 Nov).
