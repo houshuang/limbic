@@ -1405,7 +1405,7 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         self.resource_floor(seen, table, c)
 
     def resource_floor(self, seen, table, c):
-        """Unacked: at most hourly. Acked: quiet until a reason is new or a full GB worse than at the ack.
+        """Unacked: at most hourly. Acked: quiet until a reason is new or floor_step_gb (default a full GB) worse than at the ack.
         An ack covers only what an event reported. A reason leaves the acked values once it clears its limit by a
         full GB, so a value hovering at the limit raises once rather than on every crossing."""
         free, swap = disk_free_gb(self.repo), swap_used_gb()
@@ -1432,8 +1432,9 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         cleared = {'disk': free >= floor + 1, 'swap': swap is not None and swap <= ceiling - 1}
         F['acked'] = {k: v for k, v in F['acked'].items() if not cleared[k]}
         A = F['acked']
-        due = 'disk' in measured and ('disk' not in A or A['disk'] - measured['disk'] >= 1) or \
-              'swap' in measured and ('swap' not in A or measured['swap'] - A['swap'] >= 1)
+        step = c.get('floor_step_gb', 1)
+        due = 'disk' in measured and ('disk' not in A or A['disk'] - measured['disk'] >= min(step, A['disk'] / 2)) or \
+              'swap' in measured and ('swap' not in A or measured['swap'] - A['swap'] >= step)
         hour = f'resource|{time.strftime("%Y%m%d%H", time.localtime(now()))}'
         if not reasons or (unacked and hour in seen) or not (unacked or due):
             return

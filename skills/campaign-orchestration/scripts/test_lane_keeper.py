@@ -1054,6 +1054,25 @@ class ResourceFloorAckTest(RunawayFixture, unittest.TestCase):
         self.at(K, 69, disk=18.5)
         self.assertEqual(self.floors(K), 1)
 
+    def test_floor_step_keeps_a_known_dip_from_waking_a_coordinator_on_every_reading(self):
+        # keeper.log readings, 4 Nov 13:46-14:03, while one release dry run swapped: six raises at the default step
+        readings = (25.6, 22.6, 17.5, 14.9, 15.4, 13.1)
+        def raises(**config):
+            K = self.keeper(**config); count = 0
+            for i, disk in enumerate(readings):
+                self.at(K, i * 3 + 1, disk=disk)
+                if self.floors(K):
+                    count += 1; self.ack(K, i * 3 + 2)
+            return count
+        self.assertEqual(raises(), 5)
+        self.assertEqual(raises(floor_step_gb=5), 2)
+
+    def test_floor_step_still_raises_as_the_disk_nears_empty(self):
+        K = self.keeper(floor_step_gb=5)
+        self.at(K, 1, disk=4.2); self.ack(K, 2); self.at(K, 3)
+        self.at(K, 4, disk=2.0)
+        self.assertEqual(self.floors(K), 1)
+
     def test_acked_swap_raises_again_after_a_full_gb_more_and_a_new_reason_raises_at_once(self):
         K = self.keeper()
         self.at(K, 1, disk=20.5, swap=1.0); self.ack(K, 2); self.at(K, 3)
