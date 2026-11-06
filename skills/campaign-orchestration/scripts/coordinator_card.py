@@ -43,7 +43,7 @@ def make_card(queue_path, incident_path):
         items = [summarize(mark, body) for mark, body in open_items]
         big = sorted(((len(body.split()), (re.search(r'\*\*(.*?)\*\*', body) or [None, body[:60]])[1])
                       for _, body in open_items if len(body.split()) > OVERSIZED_WORDS), reverse=True)
-        oversized = ('Oversized queue items (condense to current state when you touch them; history is in INCIDENTS): '
+        oversized = ('Oversized queue items (when you touch one, drop what is done or narrated, keep every open detail): '
                      + '; '.join(f'«{name[:80]}» ({n:,} words)' for n, name in big[:3]) + '\n') if big else ''
         queue = '\n'.join(items) if items else '(no open items found; check source if format changed)'
         lead = re.search(r'^\*\*Priority[^\n]*', source, re.M)
