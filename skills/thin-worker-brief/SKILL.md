@@ -77,6 +77,9 @@ review output that was not better.
 
 ## The handoff back: ≤ 400 words
 
+This cap is for a worker reporting back to a coordinator who reads many reports. An interactive
+session handing its conversation to a fresh session uses `session-handoff` instead, with no cap.
+
 Require this shape, and say so in the brief:
 
 - path, branch, base and HEAD;

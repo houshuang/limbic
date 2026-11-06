@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 LIMIT = 4096
+OVERSIZED_WORDS = 600
 ITEM = re.compile(r'^- \[([ ~!xX])\] (.*)$')
 
 
@@ -35,15 +36,20 @@ def summarize(mark, body):
 
 def make_card(queue_path, incident_path):
     queue_path, incident_path = Path(queue_path), Path(incident_path)
-    priority = ''
+    priority, oversized = '', ''
     try:
         source = queue_path.read_text()
-        items = [summarize(mark, body) for mark, body in queue_items(source) if mark.lower() != 'x']
+        open_items = [(mark, body) for mark, body in queue_items(source) if mark.lower() != 'x']
+        items = [summarize(mark, body) for mark, body in open_items]
+        big = sorted(((len(body.split()), (re.search(r'\*\*(.*?)\*\*', body) or [None, body[:60]])[1])
+                      for _, body in open_items if len(body.split()) > OVERSIZED_WORDS), reverse=True)
+        oversized = ('Oversized queue items (condense to current state when you touch them; history is in INCIDENTS): '
+                     + '; '.join(f'«{name}» ({n:,} words)' for n, name in big[:3]) + '\n') if big else ''
         queue = '\n'.join(items) if items else '(no open items found; check source if format changed)'
         lead = re.search(r'^\*\*Priority[^\n]*', source, re.M)
         priority = lead.group(0) + '\n' if lead else ''
     except (OSError, UnicodeError):
-        items = []
+        items, oversized = [], ''
         queue = f'(queue unavailable: {queue_path}; consult source before dispatch)'
     try:
         incident_text = incident_path.read_text()
@@ -57,7 +63,7 @@ def make_card(queue_path, incident_path):
               'Use this card for routine orientation; consult the specific source item and event-relevant rules before action. '
               'If instructions require a file, read it; this card does not waive them.\n'
               f'Queue: {queue_path}\n')
-    footer = f'\nRecent incident headings ({incident_path}):\n{incidents}\n'
+    footer = f'\n{oversized}Recent incident headings ({incident_path}):\n{incidents}\n'
     card = header + priority + queue + footer
     if len(card.encode('utf-8')) > LIMIT:
         # Keep the owner's priority and the first items in queue order; say how many more the source holds.

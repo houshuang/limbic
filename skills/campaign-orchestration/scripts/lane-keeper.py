@@ -95,6 +95,7 @@ from session_guard import require_lane_workspace, last_session_id, local_codex_s
 import budget
 from launch_environment import environment as launch_environment
 from coordinator_card import make_card
+import state_prune
 
 DEFAULT_CONFIG = Path.home() / 'src/skard/.coordinator.json'
 SCRIPTS = Path(__file__).resolve().parent
@@ -1157,7 +1158,10 @@ class Keeper:
         queue_path = Path(self.cfg.get("capacity", {}).get("queue", self.state_dir / "QUEUE.md"))
         card = make_card(queue_path, self.state_dir / "INCIDENTS.md")
         prompt = f"""You are the integrator and coordinator for {self.repo}, started headless by lane-keeper at {stamp()} because \
-events are pending and no coordinator was live. Read the newest handover first: {handover}.
+events are pending and no coordinator was live. Read the newest handover first: {handover}. \
+The handover and the card below are your orientation, with the repository's required startup reads. This prompt already \
+carries the campaign-orchestration and coordinator-hygiene rules, so do not read those SKILL.md files whole, and open \
+QUEUE.md and INCIDENTS.md at the item or class an event needs (rg), not whole.
 
 {card}
 
@@ -1180,8 +1184,9 @@ Before you end, write {self.state_dir}/keeper-HANDOVER-<YYYYMMDD-HHMM>.md in nor
 {c.get('max_handover_chars', HANDOVER_CHARS)} characters: what you did, what runs, and for each remaining item the lane that \
 owns it or the file it waits on. The next coordinator starts from it. If anything failed or surprised you, append one dated \
 entry to {self.state_dir}/INCIDENTS.md (symptom, cause, what would have refused it). If the same kind of failure is \
-already in INCIDENTS.md, do not patch this lane privately again: add or extend the open «Tooling fixes» item in the queue \
-naming the class and the incidents, so a tooling lane fixes it once in the shared scripts. Then run `{retire}` and end; \
+already in INCIDENTS.md or INCIDENTS-archive/ (search with rg), do not patch this lane privately again: add one line to the \
+open «Tooling fixes» item in the queue naming the class and the incident heading, without restating the incident, so a \
+tooling lane fixes it once in the shared scripts. Then run `{retire}` and end; \
 retire refuses an over-long or run-together handover, so fix it and retire again."""
         self.log(f'COORDINATOR-START ({len(pending)} events; handover {handover and handover.name}) → {out.name}')
         if engine == 'claude':
@@ -1489,6 +1494,18 @@ retire refuses an over-long or run-together handover, so fix it and retire again
             except OSError as e:
                 self.log(f'ERROR disk hook {name}: {e!r}')
 
+    def prune_state(self):
+        """Move old incidents and done queue items to their archives every few hours (config "prune")."""
+        c = self.cfg.get('prune', {})
+        if c is False or c.get('enabled') is False:
+            return
+        stamp = self.k / 'prune.stamp'
+        if stamp.exists() and time.time() - stamp.stat().st_mtime < c.get('every_hours', 6) * 3600:
+            return
+        stamp.touch()
+        for line in state_prune.prune(self.state_dir, c.get('incident_days', 2), c.get('incident_entries', 40)):
+            self.log(f'PRUNE {line}')
+
     def tick(self):
         lock = open(self.k / 'tick.lock', 'w')
         try:
@@ -1517,6 +1534,10 @@ retire refuses an over-long or run-together handover, so fix it and retire again
             self.disk_hooks()
         except Exception as e:
             self.log(f'ERROR disk hooks: {e!r}')
+        try:
+            self.prune_state()
+        except Exception as e:
+            self.log(f'ERROR prune: {e!r}')
         self.check_release_scope()
         self.schedule_events()
         try:

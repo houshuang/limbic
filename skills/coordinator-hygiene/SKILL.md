@@ -116,8 +116,10 @@ work. These rules make stopping a decision rather than an accident.
 - **Refuses beats describes.** A rule written in three documents is either a guard
   that refuses a bad state, or noise every worker pays to read. Do not add a
   receipt, hash pin or protocol unless a check actually uses it to refuse.
-- **Handoffs under 400 words.** What is done, what is in flight, pinned revision,
-  next action. The coordinator sends longer ones back.
+- **Worker handoffs under 400 words.** What is done, what is in flight, pinned revision,
+  next action. The coordinator sends longer ones back. This cap is for reports and
+  keeper state; when your own interactive session with the user hands over, use
+  `session-handoff`, which keeps the user's words verbatim and has no cap.
 - **Ship, then iterate.** A verified artifact that is not deployed is a liability:
   it goes stale and the next change has to re-verify everything. Deploy at every
   verified checkpoint when the owner has authorised deployment.

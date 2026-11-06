@@ -106,6 +106,44 @@ def heartbeat_fresh(cfg):
     return any(fresh(b, 180) for b in beats) or fresh(keeper_dir(cfg) / 'heartbeat', 300)
 
 
+def headless(sid, cfg):
+    """The keeper-started coordinator; any other registered session is someone's interactive session."""
+    try:
+        return (keeper_dir(cfg) / 'coordinator.session').read_text().strip() == sid
+    except OSError:
+        return False
+
+
+def context_notice(sid, reg, tokens, is_headless):
+    state = reg.get('state', 'the state dir')
+    mark = REG / f'{sid}.warned'
+    if is_headless:
+        if tokens >= BLOCK:
+            return {'decision': 'block', 'reason': f'Coordinator context is {tokens//1000}k tokens (limit {BLOCK//1000}k). Write the handover now (state, live lanes, and for each next step the lane that owns it or the file it waits on; normally spaced sentences, at most 2,800 characters) to {state}/<session>-HANDOVER-<YYYYMMDD-HHMM>.md and stop. lane-keeper starts the successor from the newest *HANDOVER*.md there as soon as lanes raise events and no coordinator is live; leave the keeper armed and do not stop lanes or drivers.'}
+        if tokens >= WARN and not mark.exists():
+            mark.touch()
+            return {'hookSpecificOutput': {'hookEventName': 'PostToolUse', 'additionalContext': f'Coordinator context is {tokens//1000}k tokens. Plan the handover: finish the current step, then write it before {BLOCK//1000}k.'}}
+        return None
+    # Interactive: the user's conversation holds more than lane state, so it gets the session-handoff
+    # format, and the notice repeats once per 100k rather than after every tool call.
+    step = tokens // 100_000
+    try:
+        last = int(mark.read_text() or 0)
+    except (OSError, ValueError):
+        last = 0
+    if tokens < WARN or step <= last:
+        return None
+    mark.write_text(str(step))
+    text = (f'Interactive coordinator context is {tokens//1000}k tokens. When the current step is done, tell Stian and offer '
+            f'either /compact with a focus line, or a session handoff with the session-handoff skill (no length cap; it keeps '
+            f'his words verbatim from the transcript). If the session ends while lanes run, also write the short keeper '
+            f'handover (at most 2,800 characters of lane state) to {state}/<session>-HANDOVER-<YYYYMMDD-HHMM>.md so lane-keeper '
+            f'can start a successor for the lanes.')
+    if tokens >= BLOCK:
+        return {'decision': 'block', 'reason': text}
+    return {'hookSpecificOutput': {'hookEventName': 'PostToolUse', 'additionalContext': text}}
+
+
 def main():
     mode = sys.argv[1]
     h = json.load(sys.stdin)
@@ -126,12 +164,9 @@ def main():
         if h.get('transcript_path') and reg.get('transcript') != h['transcript_path']:
             (REG / f'{sid}.json').write_text(json.dumps({**reg, 'transcript': h['transcript_path']}))
         tokens = context_tokens(h.get('transcript_path', ''))
-        mark = REG / f'{sid}.warned'
-        if tokens >= BLOCK:
-            print(json.dumps({'decision': 'block', 'reason': f'Coordinator context is {tokens//1000}k tokens (limit {BLOCK//1000}k). Write the handover now (state, live lanes, and for each next step the lane that owns it or the file it waits on; normally spaced sentences, at most 2,800 characters) to {reg.get("state", "the state dir")}/<session>-HANDOVER-<YYYYMMDD-HHMM>.md and stop. lane-keeper starts the successor from the newest *HANDOVER*.md there as soon as lanes raise events and no coordinator is live; leave the keeper armed and do not stop lanes or drivers.'}))
-        elif tokens >= WARN and not mark.exists():
-            mark.touch()
-            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PostToolUse', 'additionalContext': f'Coordinator context is {tokens//1000}k tokens. Plan the handover: finish the current step, then write it before {BLOCK//1000}k.'}}))
+        out = context_notice(sid, reg, tokens, headless(sid, reg))
+        if out:
+            print(json.dumps(out))
     elif mode == 'start' and reg:
         try:
             out = subprocess.run(['zsh', str(AUDIT), reg['repo'], *reg.get('campaigns', [])], capture_output=True, text=True, timeout=30).stdout.strip()

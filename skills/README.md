@@ -1,6 +1,6 @@
 # Skills
 
-Four agent skills that encode the working practice behind limbic. Each is a
+Agent skills that encode the working practice behind limbic. Each is a
 folder with a `SKILL.md`; Claude Code loads it when the task matches the
 skill's description. `drive` also ships an `agents/openai.yaml` for Codex.
 
@@ -9,6 +9,7 @@ skill's description. `drive` also ships an `agents/openai.yaml` for Codex.
 | [`packet-worker`](packet-worker/SKILL.md) | Apply a codebook, extract or classify across N documents as stateless packet calls with budgets, a yield probe and exact-quote checks, instead of a tool-using agent per document | Yes — `cerebellum.packet`, `hippocampus.resolve` |
 | [`thin-worker-brief`](thin-worker-brief/SKILL.md) | Before delegating to a subagent: decide whether to delegate at all, then write a brief small enough that the worker does not spend ~50K tokens rediscovering the project | No |
 | [`coordinator-hygiene`](coordinator-hygiene/SKILL.md) | When one thread runs a long multi-step or multi-agent job: when to hand off, how to wait, when to run gates, and checks before `rm -rf`, `git reset`, `stash` or a replan | No |
+| [`session-handoff`](session-handoff/SKILL.md) | Hand a rich interactive session to a fresh one without losing the user's words, decisions, rejected options and open questions: a layered handoff plus a verbatim record pulled from the transcript | No |
 | [`drive`](drive/SKILL.md) | Turn a long, vague request ("research this", "improve this") into one bounded pilot plan grounded in nearby evidence. Planning only; it dispatches nothing | Optional — `python -m limbic.drive validate` checks the plan |
 
 ## Install
