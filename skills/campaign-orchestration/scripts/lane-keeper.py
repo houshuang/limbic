@@ -1497,13 +1497,15 @@ retire refuses an over-long or run-together handover, so fix it and retire again
     def prune_state(self):
         """Move old incidents and done queue items to their archives every few hours (config "prune")."""
         c = self.cfg.get('prune', {})
-        if c is False or c.get('enabled') is False:
+        if c is False or (isinstance(c, dict) and c.get('enabled') is False):
             return
+        c = c if isinstance(c, dict) else {}
         stamp = self.k / 'prune.stamp'
         if stamp.exists() and time.time() - stamp.stat().st_mtime < c.get('every_hours', 6) * 3600:
             return
         stamp.touch()
-        for line in state_prune.prune(self.state_dir, c.get('incident_days', 2), c.get('incident_entries', 40)):
+        queue = self.cfg.get('capacity', {}).get('queue')
+        for line in state_prune.prune(self.state_dir, c.get('incident_days', 2), c.get('incident_entries', 40), queue=queue):
             self.log(f'PRUNE {line}')
 
     def tick(self):

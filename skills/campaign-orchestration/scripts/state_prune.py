@@ -81,15 +81,16 @@ def prune_queue(text):
 
 def stable_write(path, before, new_text):
     """Replace path only if it still has the content we read."""
-    if path.read_text() != before:
-        return False
     tmp = path.with_suffix(path.suffix + '.prune-tmp')
     tmp.write_text(new_text)
+    if path.read_text() != before:   # checked again right before the swap to keep the window to microseconds
+        tmp.unlink()
+        return False
     os.replace(tmp, path)
     return True
 
 
-def prune(state, keep_days=2, keep_entries=40, dry=False, today=None):
+def prune(state, keep_days=2, keep_entries=40, dry=False, today=None, queue=None):
     state, today = Path(state), today or dt.date.today()
     report = []
     inc = state / 'INCIDENTS.md'
@@ -111,12 +112,12 @@ def prune(state, keep_days=2, keep_entries=40, dry=False, today=None):
                 n = 0
         if n:
             report.append(f'INCIDENTS.md: moved {n} entries to INCIDENTS-archive/, kept {len(split_incidents(kept)[1])}')
-    queue = state / 'QUEUE.md'
+    queue = Path(queue) if queue else state / 'QUEUE.md'
     if queue.exists():
         before = queue.read_text()
         kept, moved = prune_queue(before)
         if moved and not dry:
-            with open(state / 'QUEUE-DONE.md', 'a') as fh:
+            with open(queue.with_name('QUEUE-DONE.md'), 'a') as fh:
                 fh.write(f'\n## Moved from QUEUE.md on {today:%Y-%m-%d}\n')
                 for section, lines in moved:
                     fh.write(f'<!-- {section} -->\n' + ''.join(lines))

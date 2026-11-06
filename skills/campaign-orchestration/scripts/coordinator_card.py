@@ -44,7 +44,7 @@ def make_card(queue_path, incident_path):
         big = sorted(((len(body.split()), (re.search(r'\*\*(.*?)\*\*', body) or [None, body[:60]])[1])
                       for _, body in open_items if len(body.split()) > OVERSIZED_WORDS), reverse=True)
         oversized = ('Oversized queue items (condense to current state when you touch them; history is in INCIDENTS): '
-                     + '; '.join(f'«{name}» ({n:,} words)' for n, name in big[:3]) + '\n') if big else ''
+                     + '; '.join(f'«{name[:80]}» ({n:,} words)' for n, name in big[:3]) + '\n') if big else ''
         queue = '\n'.join(items) if items else '(no open items found; check source if format changed)'
         lead = re.search(r'^\*\*Priority[^\n]*', source, re.M)
         priority = lead.group(0) + '\n' if lead else ''

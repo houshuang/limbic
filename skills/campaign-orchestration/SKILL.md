@@ -204,8 +204,8 @@ watcher processes were running the next morning.
   handover exceeds 2,800 characters or is run-together text (more than 12 characters per word, or 60+ character tokens
   that are not paths): Codex met a «400 words» cap by deleting spaces (82 «words» in 2,028 characters, 1 Nov).
   `--force` is for a watchdog retiring a dead session.
-- **INCIDENTS.md and QUEUE.md stay small.** Every 6 hours the keeper moves incidents older than two days (beyond the
-  newest 40) to `INCIDENTS-archive/<YYYY-MM>.md` and done queue items to `QUEUE-DONE.md` (`state_prune.py`; config
+- **INCIDENTS.md and QUEUE.md stay small.** Every 6 hours the keeper moves incidents older than two days, and any beyond the
+  newest 40, to `INCIDENTS-archive/<YYYY-MM>.md` and done queue items to `QUEUE-DONE.md` (`state_prune.py`; config
   `"prune": {"every_hours": 6, "incident_days": 2, "incident_entries": 40}` or `false`). Successors search the archive
   with rg instead of reading the whole log. A repeat incident adds one line to the «Tooling fixes» item, never a
   restatement; the card names queue items over 600 words so the next coordinator condenses them.

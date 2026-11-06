@@ -10,14 +10,15 @@ SESSION is a session id (or its first 8+ characters) or a transcript path. Witho
 current session is used ($CLAUDE_CODE_SESSION_ID, or the newest transcript for this folder).
 Nothing is indexed or copied anywhere; the output goes to stdout.
 """
-import argparse, glob, json, os, re, sys
+import argparse, datetime as dt, glob, json, os, re, sys
 from pathlib import Path
 
 CLAUDE = Path.home() / '.claude/projects'
 CODEX = Path.home() / '.codex/sessions'
 NOISE = ('<local-command', '<command-name>', '<task-notification', '<teammate-message',
          'Caveat:', '[Request interrupted', '# AGENTS.md instructions', '<environment_context',
-         '<user_instructions', '<turn_aborted', '<subagent_notification')
+         '<user_instructions', '<turn_aborted', '<subagent_notification', '{"type":"idle_notification"',
+         'Another Claude session sent a message')
 COMPACT = 'This session is being continued from a previous conversation'
 LONG = 1200
 INSTALLED = '~/src/limbic/skills/session-handoff/scripts/handoff_extract.py'
@@ -39,6 +40,14 @@ def find_transcript(arg):
     return Path(max(hits, key=os.path.getmtime))
 
 
+def local(ts):
+    """Transcripts store UTC; show the user's local time."""
+    try:
+        return dt.datetime.fromisoformat(ts.replace('Z', '+00:00')).astimezone().strftime('%Y-%m-%d %H:%M')
+    except ValueError:
+        return ts[:16]
+
+
 def strip(text):
     text = re.sub(r'<system-reminder>.*?</system-reminder>', '', text, flags=re.S)
     return text.strip()
@@ -51,7 +60,11 @@ def events(path):
             j = json.loads(line)
         except ValueError:
             continue
-        ts = (j.get('timestamp') or '')[:19]
+        ts = local(j.get('timestamp') or '')
+        att = j.get('attachment') if j.get('type') == 'attachment' else None
+        if att and att.get('type') == 'queued_command' and (att.get('origin') or {}).get('kind') == 'human':
+            yield ts, 'user', att.get('prompt') or ''   # typed while the assistant was working
+            continue
         if j.get('type') in ('user', 'assistant') and 'message' in j:  # Claude Code
             if j.get('isMeta') or j.get('isSidechain'):
                 continue
@@ -70,6 +83,8 @@ def events(path):
                 for x in p.get('content') or []:
                     if x.get('type') in ('input_text', 'output_text'):
                         yield ts, p['role'], x.get('text', '')
+            elif p.get('type') == 'custom_tool_call':
+                yield ts, 'tool', ('Bash', {'command': p.get('input') or ''})
             elif p.get('type') == 'function_call':
                 try:
                     args = json.loads(p.get('arguments') or '{}')
@@ -95,7 +110,10 @@ def user_turns(path):
             if m and m.group(1).strip() not in ('/model', '/clear', '/compact', '/cost', '/context'):
                 out.append((ts, f'{m.group(1).strip()} {m.group(2).strip()}'.strip()))
             continue
-        t = re.sub(r'<pasted_content[^>]*>.*?</pasted_content[^>]*>', lambda m: f'[pasted text, {len(m.group(0))} characters]', t, flags=re.S)
+        t = re.sub(r'<pasted_content[^>]*>(.*?)</pasted_content[^>]*>',
+                   lambda m: f'[pasted text, {len(m.group(1))} characters: «{m.group(1).strip()[:300]}…»]', t, flags=re.S)
+        if out and t[:200] == out[-1][1][:200] or any(t[:200] == o[1][:200] for o in out[-3:]):
+            continue   # a queued message is also delivered as an ordinary one
         if len(t) > LONG:
             t = t[:LONG] + f' … [{len(t) - LONG} more characters at {ts}]'
         out.append((ts, t))
@@ -113,10 +131,11 @@ def activity(path):
             files[p] = files.get(p, 0) + 1
         elif name == 'Bash':
             cmd = inp.get('command') or ''
-            if 'git commit' in cmd:
-                m = re.search(r'-m\s+["\']([^"\'\n]+)', cmd) or re.search(r'<<\s*["\']?EOF["\']?\n([^\n]+)', cmd)
+            if re.search(r'(^|[;&|(\'"`]\s*)git (-C \S+ )?commit', cmd, re.M):
+                m = (re.search(r'-\w*m\s+\\?["\']([^"\'\\\n]+)', cmd)
+                     or re.search(r'-\w*m\s+"\$\(cat <<\s*["\']?EOF["\']?\n([^\n]+)', cmd))
                 commits.append((ts, m.group(1) if m else cmd[:120]))
-            for m in re.finditer(r'apply_patch[^\n]*\n\*\*\* (?:Add|Update) File: (\S+)', cmd):
+            for m in re.finditer(r'\*\*\* (?:Add|Update) File: ([^\s\\"\']+)', cmd if 'apply_patch' in cmd else ''):
                 files[m.group(1)] = files.get(m.group(1), 0) + 1
         elif name in ('Agent', 'Task'):
             agents.append((ts, inp.get('description') or inp.get('name') or '', inp.get('subagent_type') or ''))
@@ -130,21 +149,27 @@ def around(path, at, context):
             and not strip(x).startswith(NOISE)]
     if not rows:
         sys.exit('empty transcript')
+    at = at.replace('T', ' ')[:16]
     i = next((k for k, r in enumerate(rows) if r[0] >= at), len(rows) - 1)
     users = [k for k, r in enumerate(rows) if r[1] == 'user']
     before = [k for k in users if k <= i][-context:] or users[:1]
     start = before[0]
-    after = [k for k in users if k > i][:context]
-    end = after[-1] if after else len(rows)
+    after = [k for k in users if k > i][:context + 1]
+    end = after[-1] if len(after) > context else len(rows)
     for ts, kind, x in rows[start:end]:
         label = 'USER' if kind == 'user' else 'ASSISTANT'
-        print(f'--- {label} {ts}\n{strip(x)}\n')
+        text = strip(x)
+        if text.startswith(COMPACT):
+            text = '(context compacted here; summary omitted)'
+        elif len(text) > 4000:
+            text = text[:4000] + f' … [{len(text) - 4000} more characters]'
+        print(f'--- {label} {ts}\n{text}\n')
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('session', nargs='?')
-    ap.add_argument('--at', help='timestamp (prefix such as 2026-11-04T21:20) to show the exchange around')
+    ap.add_argument('--at', help='local time such as "2026-11-04 21:20" (as printed in the record) to show the exchange around')
     ap.add_argument('--context', type=int, default=2, help='user turns before and after --at (default 2)')
     a = ap.parse_args()
     path = find_transcript(a.session)
@@ -156,8 +181,9 @@ def main():
     sid = m.group(0) if m else path.stem
     first = turns[0][0] if turns else ''
     last = turns[-1][0] if turns else ''
-    print(f'# Session record\n\nTranscript: {path}\nSession: {sid}\nFrom {first} to {last}; {len(turns)} user messages.')
-    print(f'Look up a moment with: python3 {INSTALLED} {sid} --at <timestamp>\n')
+    print(f'# Session record\n\nTranscript: {path}\nSession: {sid}\nFrom {first} to {last} (local time); {len(turns)} user messages, '
+          'including those typed while the assistant was working.')
+    print(f'Look up a moment with: python3 {INSTALLED} {sid} --at "<local time>"\n')
     print('## The user\'s messages, verbatim\n')
     for ts, t in turns:
         print(f'- **{ts}** {t}')

@@ -9,7 +9,9 @@ A lane report or keeper handover passes on *state*: what runs, who owns it, what
 interactive session holds more than state, and that is what gets lost: the user's exact
 instructions and corrections, decisions and their reasons, options tried and rejected, and what
 the session suspected but had not confirmed. The 400-word cap for worker reports does not apply
-here. Length is not the risk; paraphrase and omission are.
+here. Length is not the risk; paraphrase and omission are. In a blind test on two real sessions
+(6 Nov 2026), successors answered 29 and 26 of 30 continuation questions from this format, against
+14 and 12 from a 400-word handoff, which left about half of them "unknown".
 
 ## Handoff or compact?
 
@@ -28,12 +30,13 @@ here. Length is not the risk; paraphrase and omission are.
 2. **Pull the record.** Run
    `python3 ~/src/limbic/skills/session-handoff/scripts/handoff_extract.py > <handoff-name>.record.md`
    in the session's folder (it finds the current session; pass a session id otherwise). It lists
-   every user message verbatim with its timestamp, files edited, commits and agents. Save it next
+   every user message verbatim with its local time (including messages typed while the assistant was
+   working), files edited, commits and agents. Save it next
    to the handoff. Do not edit it.
 3. **Write the handoff** as `SESSION-HANDOFF-<YYYYMMDD-HHMM>-<topic>.md` in the project's state or
    docs folder. Never put `HANDOVER` in the name: lane-keeper treats `*HANDOVER*.md` as its own
    coordinator chain. Sections, in this order:
-   - **Front page** (aim for 400–600 words): the goal in the user's terms, where things stand,
+   - **Front page** (at most 600 words): the goal in the user's terms, where things stand,
      the next concrete step, and what the user is waiting for.
    - **The user's instructions and preferences.** Quote, do not paraphrase, each one still in
      force, with its timestamp. Include corrections ("not X, Y") and anything said with emphasis
@@ -41,7 +44,9 @@ here. Length is not the risk; paraphrase and omission are.
    - **Decisions and reasons,** including what was tried and rejected and why. A successor that
      does not know an option was rejected will propose it again.
    - **Working understanding.** What the session believed but had not verified, and open
-     questions it meant to ask. Label these as unconfirmed.
+     questions it meant to ask. Label these as unconfirmed. Include searches that found nothing
+     ("searched his notes for X: no hits"): the record shows only what the user said, so without
+     this line a successor reads the question as answered.
    - **Open threads,** each with its owner (lane, agent, the user) or the file it waits on.
    - **Where things are:** paths, branches, running processes, documents that hold the rest.
    - **Links into the transcript:** for each decision or instruction that matters, the timestamp
@@ -55,8 +60,9 @@ here. Length is not the risk; paraphrase and omission are.
 
 1. Read the front page, then the record of the user's messages in full. It is verbatim and
    outranks the handoff's summary where they differ.
-2. Look up anything unclear with `--at <timestamp>`, rather than guessing or asking the user to
-   repeat themselves.
+2. When something a decision rests on is unclear, look it up with `--at "<local time>"` rather than
+   guessing or asking the user to repeat it. The lookup is a backstop; the handoff and record
+   should already answer routine questions.
 3. Before acting, reply with five lines: the goal, the next step, the instructions you will
    follow, what you understand to be undecided, and anything in the handoff that seemed
    inconsistent. The user corrects a wrong reading in one message instead of after an hour of work.
