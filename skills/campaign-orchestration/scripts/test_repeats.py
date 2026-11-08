@@ -77,7 +77,8 @@ class ContractsTest(unittest.TestCase):
             path.write_text('#!/bin/bash\n' + ('exit 0\n' if name=='codex' else 'shift; exec "$@"\n')); path.chmod(0o755)
         result=subprocess.run(['bash',str(SCRIPTS/'launch.sh'),'worker'],capture_output=True,text=True,
                               env={**os.environ,'PATH':str(binary)+':'+os.environ['PATH'], 'CAMPAIGN_DIR':str(campaign),
-                                   'REPO':str(self.root), 'ALLOW_UNWATCHED':'1'})
+                                   'REPO':str(self.root), 'ALLOW_UNWATCHED':'1',
+                                   'AGENTS_BUDGET':str(self.root/'no-budget.json')})
         self.assertEqual(result.returncode,0,result.stderr)
         deadline=time.time()+5
         while not (lane/'SESSION-EXIT').exists() and time.time()<deadline: time.sleep(.02)

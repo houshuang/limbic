@@ -1,0 +1,25 @@
+{
+ "reserve": {
+  "codex": 60,
+  "claude": 20
+ },
+ "mode": {
+  "codex": "normal",
+  "claude": "normal"
+ },
+ "mode_until": {},
+ "pacing": {
+  "codex": "ceiling",
+  "claude": "ceiling"
+ },
+ "slack": 5,
+ "autonomy_hours": 16,
+ "autonomy_until": 1794243660.240042,
+ "claude_logs": [
+  "/Users/stian/src/*-state/keeper/coordinator-*.log",
+  "/Users/stian/src/*-state/campaign-*/*/claude*.log",
+  "/Users/stian/src/*-state/overseer/review-*.log",
+  "/Users/stian/src/*-state/campaign-*/*/codex.log"
+ ],
+ "stale_hours": 12
+}

@@ -619,7 +619,7 @@ class SessionGuardTest(unittest.TestCase):
         self.bin=self.root/'bin';self.bin.mkdir()
         codex=self.bin/'codex';codex.write_text('#!/bin/sh\necho "session id: 22222222-2222-2222-2222-222222222222"\n');codex.chmod(0o755)
         self.env={**os.environ,'PATH':str(self.bin)+':'+os.environ['PATH'],'REPO':str(self.root),
-                  'CAMPAIGN_DIR':str(self.C),'ALLOW_UNWATCHED':'1','CODEX_HOME':str(self.codex_home)}
+                  'CAMPAIGN_DIR':str(self.C),'ALLOW_UNWATCHED':'1','AGENTS_BUDGET':str(self.C/'no-budget.json'),'CODEX_HOME':str(self.codex_home)}
 
     def call(self,script):
         args=[str(self.C),'lane',str(self.msg)] if script=='resume.sh' else ['lane']
@@ -706,7 +706,7 @@ class ClaudeEngineTest(unittest.TestCase):
             f.chmod(0o755)
         self.home=self.root/'claude-home'
         self.env={**os.environ,'PATH':str(self.bin)+':'+os.environ['PATH'],'REPO':str(self.root),'CAMPAIGN_DIR':str(self.C),
-                  'ALLOW_UNWATCHED':'1','ANTHROPIC_API_KEY':'sk-fixture','CLAUDE_CONFIG_DIR':str(self.home)}
+                  'ALLOW_UNWATCHED':'1','AGENTS_BUDGET':str(self.root/'no-budget.json'),'ANTHROPIC_API_KEY':'sk-fixture','CLAUDE_CONFIG_DIR':str(self.home)}
 
     def run_script(self,script,*args):
         r=subprocess.run(['bash',str(lk.SCRIPTS/script),*args],env=self.env,capture_output=True,text=True,timeout=10)

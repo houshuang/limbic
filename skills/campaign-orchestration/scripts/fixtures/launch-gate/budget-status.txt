@@ -1,0 +1,3 @@
+autonomy: until Mon 09 Nov 18:01 (renew: budget.py allow)
+codex: HOLD: codex 100% used, pacing line 40% (reserve 60%, resets Tue 12:13); mode normal, reserve 60%, data 40.1 h old
+claude: OK: claude 11% used of a 80% line; mode normal, reserve 20%, data 0.0 h old

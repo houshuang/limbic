@@ -112,7 +112,8 @@ COORD_LIVE = 1200
 # Events a coordinator may read but that never justify starting one: the lane is healthy and waiting, or the keeper
 # already acted (reaped). A lane silent for STALL seconds (QUIET → STALLED) is actionable.
 INFO_KINDS = {'HEAVY-WAIT', 'QUIET', 'ORPHAN', 'STOPPED-BUT-RUNNING', 'STALE-PREVIEW',
-              'BUDGET-HOLD', 'BUDGET-OK', 'AUTONOMY-ENDING', 'AUTONOMY-EXPIRED', 'COORDINATOR-RATE-LIMIT'}
+              'BUDGET-HOLD', 'BUDGET-OK', 'AUTONOMY-ENDING', 'AUTONOMY-EXPIRED', 'COORDINATOR-RATE-LIMIT',
+              'CAPACITY-HELD'}
 NOTIFY_ALWAYS = {'BUDGET-HOLD', 'AUTONOMY-ENDING', 'AUTONOMY-EXPIRED', 'COORDINATOR-RATE-LIMIT'}   # informational, but the owner must know
 STALL = 3 * 3600
 PROTECT_PATTERNS = [r'seal-to-box', r'sleepsafe\.py --name seal-']
@@ -1461,7 +1462,20 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         running = len(self.running_lanes())
         target = c.get('target_lanes', 4)
         C = self.st.setdefault('capacity', {})
-        if not open_items or running >= target or now() - C.get('last', 0) < c.get('every_minutes', 60) * 60:
+        if not open_items or running >= target:
+            C.pop('held', None)
+            return
+        gates = getattr(self, 'gates', {})
+        held = {e: gates[e][1] for e in budget.ENGINES if e in gates and not gates[e][0]} if self.budget_on() else {}
+        if held and len(held) == len(budget.ENGINES):
+            if not C.get('held'):   # one line when capacity becomes held, none per tick
+                C['held'] = now()
+                self.event(q.parent, 'CAPACITY-HELD', f'{running} of {target} lanes running, {len(open_items)} open queue '
+                           f'items, but every engine is held by budget: ' + '; '.join(held.values()),
+                           key=f'capacity-held|{int(now())}', name='queue')
+            return
+        C.pop('held', None)
+        if now() - C.get('last', 0) < c.get('every_minutes', 60) * 60:
             return
         C['last'] = now()
         self.event(q.parent, 'IDLE-CAPACITY', f'{running} of {target} lanes running; {len(open_items)} open queue items in '
