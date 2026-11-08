@@ -66,8 +66,8 @@ class LaunchGateTest(unittest.TestCase):
         self.assertNotIn('launched', r.stdout)
         self.assertTrue(self.h.no_session_state())
 
-    def test_claude_launch_refused_within_margin_of_line_and_allowed_below(self):
-        self.h.set_claude(0.79)   # the line is 80 (ceiling, reserve 20)
+    def test_claude_launch_refused_over_line_and_allowed_below(self):
+        self.h.set_claude(0.85)   # the line is 80 (ceiling, reserve 20)
         r = self.h.launch('sonnet')
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn('claude', r.stderr); self.assertIn('line', r.stderr)
@@ -82,6 +82,7 @@ class LaunchGateTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         log = (self.h.C / 'lane/budget-override.log').read_text()
         self.assertIn('ALLOW_OVER_BUDGET=1', log); self.assertIn('codex 100% used', log)
+        self.assertEqual(len(log.splitlines()), 1)   # the session guard re-runs launch.sh; one launch, one line
 
     def test_keeper_hold_file_refuses_where_usage_logs_are_unreadable(self):
         (self.h.root / 'codex/sessions/2026/11/08/rollout.jsonl').unlink()
@@ -90,7 +91,19 @@ class LaunchGateTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn('pacing line 40%', r.stderr)
 
-    def test_no_policy_file_means_no_budget(self):
+    def test_hold_file_alone_refuses_on_a_machine_without_policy_or_logs(self):   # alif
+        self.h.policy.unlink()
+        (self.h.holds / 'HOLD-codex').write_text('codex 100% used, pacing line 40%\n')
+        r = self.h.launch('gpt-6.1-sol')
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn('pacing line 40%', r.stderr)
+
+    def test_stale_hold_file_does_not_block_when_usage_data_says_ok(self):
+        (self.h.holds / 'HOLD-claude').write_text('claude 99% used\n')
+        r = self.h.launch('sonnet')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_no_policy_and_no_hold_means_no_budget(self):
         self.h.policy.unlink()
         r = self.h.launch('gpt-6.1-sol')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -126,6 +139,13 @@ class CapacityHeldTest(unittest.TestCase):
                 K.update_budget(); K.capacity_event()
             self.assertNotIn('IDLE-CAPACITY', self.kinds(K))
             self.assertEqual(self.kinds(K).count('CAPACITY-HELD'), 1)
+            K.gates['claude'] = (True, 'ok')   # capacity returns: IDLE-CAPACITY resumes, and a later hold reports again
+            K.capacity_event()
+            self.assertIn('IDLE-CAPACITY', self.kinds(K))
+            K.st['events'].clear()   # the event key is per second; a real flap is minutes apart
+            K.gates['claude'] = (False, 'over')
+            K.capacity_event()
+            self.assertEqual(self.kinds(K), ['CAPACITY-HELD'])
 
     def test_idle_capacity_still_fires_when_one_engine_can_take_work(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -96,7 +96,7 @@ class FailureReporting(unittest.TestCase):
             target = binary / name
             if not target.exists(): target.symlink_to(shutil.which(name))
         return {**os.environ, 'PATH': str(binary), 'CAMPAIGN_DIR': str(lane.parent),
-                'REPO': str(self.root), 'ALLOW_UNWATCHED': '1', 'AGENTS_BUDGET': str(self.root / 'no-budget.json')}
+                'REPO': str(self.root), 'ALLOW_UNWATCHED': '1', 'AGENTS_BUDGET': str(self.root / 'no-budget.json'),'AGENTS_BUDGET_DIR':str(self.root /'no-holds')}
 
     def test_launch_and_resume_missing_codex_consume_no_state(self):
         lane = self.capture('alif-auth')

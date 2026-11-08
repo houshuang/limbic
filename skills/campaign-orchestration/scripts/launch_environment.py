@@ -7,29 +7,29 @@ import socket
 import sys
 import time
 
-MARGIN = 2.0   # percentage points under the pacing line at which a launch is already refused
-
-
 def budget_refusal(lane, engine, env=None):
-    """One-line reason when the engine's weekly window is at its line, else None.
+    """One-line reason when the engine is held by budget, else None.
 
-    Uses budget.gate (what the keeper uses) plus the keeper's hold file, which is the only source on a machine
-    that cannot read the usage logs (alif). No policy file means no budget is configured. ALLOW_OVER_BUDGET=1
-    overrides and is recorded in the lane folder.
+    The verdict is budget.gate, the same call the keeper makes, so the launcher and the keeper never disagree
+    (a disagreement burns the keeper's fresh-session counter). Where no usage data can be read (alif) the keeper's
+    mirrored HOLD-<engine> file decides. ALLOW_OVER_BUDGET=1 overrides and is recorded in the lane folder.
     """
     env = os.environ if env is None else env
+    if env.get('LANE_SESSION_GUARDED'):   # the guard re-runs launch.sh after this check already passed
+        return None
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import budget
-    if not budget.POLICY.exists() or engine not in budget.ENGINES:
+    if engine not in budget.ENGINES:
         return None
-    P = budget.load()
-    ok, reason, info = budget.gate(engine, P)
-    margin = float(env.get('LAUNCH_BUDGET_MARGIN', MARGIN))
-    if ok and info.get('used') is not None and info['used'] > info['line'] - margin:
-        ok, reason = False, f'{reason}; within {margin:g} points of the line'
     hold = budget.HOLD_DIR / f'HOLD-{engine}'
-    if ok and hold.exists():
+    if budget.POLICY.exists():
+        ok, reason, info = budget.gate(engine, budget.load())
+        if ok and info.get('used') is None and hold.exists():
+            ok, reason = False, hold.read_text().strip() or f'{engine} held'
+    elif hold.exists():
         ok, reason = False, hold.read_text().strip() or f'{engine} held'
+    else:
+        return None
     if ok:
         return None
     if env.get('ALLOW_OVER_BUDGET') == '1':

@@ -78,7 +78,7 @@ class ContractsTest(unittest.TestCase):
         result=subprocess.run(['bash',str(SCRIPTS/'launch.sh'),'worker'],capture_output=True,text=True,
                               env={**os.environ,'PATH':str(binary)+':'+os.environ['PATH'], 'CAMPAIGN_DIR':str(campaign),
                                    'REPO':str(self.root), 'ALLOW_UNWATCHED':'1',
-                                   'AGENTS_BUDGET':str(self.root/'no-budget.json')})
+                                   'AGENTS_BUDGET':str(self.root/'no-budget.json'),'AGENTS_BUDGET_DIR':str(self.root/'no-holds')})
         self.assertEqual(result.returncode,0,result.stderr)
         deadline=time.time()+5
         while not (lane/'SESSION-EXIT').exists() and time.time()<deadline: time.sleep(.02)
