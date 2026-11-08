@@ -992,7 +992,11 @@ class Keeper:
         (and stay off main) so lanes keep launching while it runs. On 1 Nov 480-min executor leases left
         events and open queue items unhandled for hours."""
         owner = str(lease.get('owner', ''))
-        return bool(owner) and any((Path(c) / owner).is_dir() for c in self.cfg.get('campaigns', []))
+        if not owner:
+            return False
+        dated = re.compile(re.escape(owner) + r'-\d{8}')
+        return any((Path(c) / owner).is_dir() or any(dated.match(d.name) and d.is_dir() for d in Path(c).iterdir())
+                   for c in self.cfg.get('campaigns', []) if Path(c).is_dir())
 
     def lease_line(self):
         lease = self.lease()

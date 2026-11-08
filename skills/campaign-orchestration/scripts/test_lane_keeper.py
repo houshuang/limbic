@@ -125,6 +125,14 @@ class RetireTest(unittest.TestCase):
         (self.K.k / 'LEASE').write_text(json.dumps({'owner': 'old', 'until': self.t - 1}))
         self.assertIsNone(self.K.coordinator_live())
 
+    def test_lease_named_for_a_dated_lane_is_an_executor_lease(self):
+        camp = Path(tempfile.mkdtemp()); self.K.cfg['campaigns'] = [str(camp)]
+        (camp / 'release-17-20261108').mkdir()
+        self.K.set_lease('release-17', 60, 'release cycle')
+        self.assertTrue(self.K.lease_is_executor(self.K.lease()))
+        self.K.set_lease('release', 60, 'owner session')
+        self.assertFalse(self.K.lease_is_executor(self.K.lease()))
+
     def test_lane_executor_lease_locks_integration_but_not_coordination(self):
         camp = Path(self.K.cfg['campaigns'][0]) if self.K.cfg.get('campaigns') else None
         if camp is None:
