@@ -716,6 +716,11 @@ class Keeper:
             if f.startswith('READY-') and CLOSING.match(f) and mtime(d / f) > self.acked(d):
                 self.event(d, 'READY', f'{f} written {stamp(mtime(d / f))}', key=f'{d}|{f}|{int(mtime(d / f))}')
         if s_alive or d_alive:
+            # With no session to notice, a live watcher or waiter must not hide a sibling job that already failed.
+            for driver in (drivers if not s_alive else []):
+                failed = driver / 'DRIVER-FAILED.md'
+                if failed.exists() and not alive(driver / 'driver.pid') and mtime(failed) > self.acked(d):
+                    self.event(d, 'DRIVER-FAILED', read_text(failed)[:1200], key=f'{driver}|DF|{int(mtime(failed))}')
             if self.waiting_heavy(d):
                 # An ack clears pending events. Do not recreate this healthy
                 # wait on every tick until the lane starts a new driver/session.

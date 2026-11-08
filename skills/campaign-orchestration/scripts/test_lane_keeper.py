@@ -546,6 +546,21 @@ class FrictionTest(unittest.TestCase):
         self.assertFalse((d/'NEXT-COMMAND').exists())
 
     @mock.patch.object(lk, "owns_process", return_value=True)
+    def test_failed_job_beside_a_live_watcher_is_reported_once(self, owner):
+        C,d=self.lane()
+        (d/'pid').unlink()
+        watch=d/'job-watch'; watch.mkdir(); (watch/'driver.pid').write_text(str(os.getpid()))
+        job=d/'job-pilot'; job.mkdir(); (job/'driver.pid').write_text('99999999')
+        (job/'DRIVER-FAILED.md').write_text('# Driver failure\nKeyError')
+        self.K.tend(C,d)
+        self.assertEqual([e['kind'] for e in self.K.st['events'].values()],['DRIVER-FAILED'])
+        (d/'HANDLED').write_text('checked')
+        touch(d/'HANDLED',time.time()+5)
+        self.K.clear_events({})
+        self.K.tend(C,d)
+        self.assertFalse(self.K.st['events'])
+
+    @mock.patch.object(lk, "owns_process", return_value=True)
     def test_waiting_for_a_silent_heavy_slot_is_reported_from_process_tree(self, owner):
         C,d=self.lane();(d/'driver.pid').write_text(str(os.getpid()))
         tree=f'{os.getpid()} 1 bash drive-loop.sh\n123456 {os.getpid()} bash scripts/heavy.sh python3 tests/run_parallel.py\n123457 123456 sleep 30\n'
