@@ -44,6 +44,24 @@ class Incidents(unittest.TestCase):
         with self.assertRaises(ValueError): k.set_lease('lane',61)
         k.set_lease('lane',60); self.assertIsNotNone(k.lease())
 
+    def lease_cli(self,cfg,*args):
+        return subprocess.run([sys.executable,str(S/'lane-keeper.py'),'lease','--config',str(cfg),*args],capture_output=True,text=True,timeout=20)
+    def test_live_lease_is_not_overwritten_or_released_by_another_owner(self):
+        # 8 Nov 2026: a lane took the importer's live lease at 11:57:19 and the importer exited 73 at 11:57:33.
+        cfg=self.d/'cfg'; cfg.write_text(json.dumps({'repo':str(self.d),'state':str(self.d/'state')})); k=fixture.lk.Keeper(cfg)
+        self.assertEqual(self.lease_cli(cfg,'--owner','importer','--minutes','20').returncode,0)
+        refused=self.lease_cli(cfg,'--owner','lane','--minutes','30')
+        self.assertEqual(refused.returncode,3,refused.stderr); self.assertIn('importer',refused.stderr+refused.stdout)
+        self.assertEqual(k.lease()['owner'],'importer')
+        self.assertEqual(self.lease_cli(cfg,'--release','--owner','lane').returncode,0)
+        self.assertEqual(k.lease()['owner'],'importer')
+        self.assertEqual(self.lease_cli(cfg,'--owner','importer','--minutes','20').returncode,0)
+        self.assertEqual(self.lease_cli(cfg,'--release','--owner','importer').returncode,0)
+        self.assertIsNone(k.lease())
+        self.assertEqual(self.lease_cli(cfg,'--owner','lane','--minutes','30').returncode,0)
+        self.assertEqual(self.lease_cli(cfg,'--release').returncode,0)
+        self.assertIsNone(k.lease())
+
     def test_driver_owner_deduplicated_after_ack_and_restart(self):
         cfg=self.d/'cfg'; cfg.write_text(json.dumps({'repo':str(self.d),'state':str(self.d/'state')})); k=fixture.lk.Keeper(cfg)
         d=self.d/'recall'; d.mkdir(); (d/'driver.cmd').symlink_to(self.d/'historic')

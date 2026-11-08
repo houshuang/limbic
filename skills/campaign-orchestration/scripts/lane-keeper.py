@@ -1008,6 +1008,18 @@ class Keeper:
         (self.k / 'LEASE').write_text(json.dumps(L) + '\n')
         self.log(f'LEASE {owner} for {minutes} min{": " + note if note else ""}')
 
+    def take_lease(self, owner, minutes, note=''):
+        """The command-line route: a live lease held by someone else is refused, not overwritten. On 8 Nov 2026 a lane
+        overwrote the standing importer's lease and the importer exited 73 mid-batch. keeper/tick.lock cannot guard this:
+        the importer holds it while it calls this command."""
+        with open(self.k / 'lease.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            holder = self.lease()
+            if holder and holder.get('owner') != owner:
+                return holder
+            self.set_lease(owner, minutes, note)
+        return None
+
     def release_lease(self):
         (self.k / 'LEASE').unlink(missing_ok=True)
         self.log('LEASE released')
@@ -1645,12 +1657,18 @@ def main():
             sys.exit(2)
         K.retire(sid)
     elif mode == 'lease':
-        if '--release' in args:
-            K.release_lease(); return
         opt = lambda f, d=None: args[args.index(f) + 1] if f in args else d
+        if '--release' in args:
+            holder = K.lease()
+            if opt('--owner') and holder and holder.get('owner') != opt('--owner'):
+                print(f"lease held by {holder.get('owner')}, not {opt('--owner')}: left in place"); return
+            K.release_lease(); return
         if not opt('--owner') or not opt('--minutes'):
             sys.exit('lease needs --owner NAME --minutes N (or --release)')
-        K.set_lease(opt('--owner'), float(opt('--minutes')), opt('--note', ''))
+        holder = K.take_lease(opt('--owner'), float(opt('--minutes')), opt('--note', ''))
+        if holder:
+            print(f"lease refused: held by {holder.get('owner')} until {time.strftime('%H:%M:%S', time.localtime(float(holder['until'])))}", file=sys.stderr)
+            sys.exit(3)
     elif mode in ('pause', 'resume'):
         try:
             d = K.lane_dir(args[0])
