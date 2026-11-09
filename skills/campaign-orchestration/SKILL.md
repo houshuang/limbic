@@ -417,3 +417,7 @@ with its measured cost.
 - Skard / Læreplanatlas: `~/src/skard-state/campaign-20261023/COMMON.md`
   (worker rules) and `INCIDENTS.md` (NB access quirks, IIIF tiles, topic
   extraction pitfalls).
+
+## Disk and memory gate for job scripts
+
+Do not write a disk or swap number into a job script or brief. Call `python3 scripts/limits.py check` (exit 0 = room) or `from limits import room`; it reads `/Users/stian/src/skard-state/limits.json` on every call, so a changed limit reaches running jobs without a restart. launch.sh quotes the same file to workers. Do not gate on free swap: macOS grows swap in file steps; the signal is `kern.memorystatus_vm_pressure_level`.

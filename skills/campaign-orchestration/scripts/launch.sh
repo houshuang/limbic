@@ -21,10 +21,14 @@ fi
 mkdir -p "$C/$lane"
 brief="$C/briefs/$lane.md"
 claude_model() { [[ $1 =~ ^(opus|sonnet|haiku|fable|claude-) ]]; }
+limits=$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve().with_name("limits.py"))' "${BASH_SOURCE[0]}")
+limit_text=$(python3 "$limits" quote || true)   # an unreadable file is quoted as its error, not a launch failure
 engine=Codex; claude_model "$model" && engine=Claude
 prompt="You are the $engine worker for lane $lane. Your brief follows; it is complete and authorised. Begin now.
 
 Waiting rule: never end a turn on a waiting statement and never rely on a background shell, because a headless session stops its background tasks after its last turn. For a job over about 8 minutes, start it detached under drive-loop.sh --once in its own job folder, write HANDOFF.md naming that folder and what to do when it ends, and then finish.
+
+Resource limit (current, from the shared limit file; it overrides any number in the brief, a handoff or an addendum): $limit_text
 
 $(cat "$brief")"
 if [ -f "$C/$lane/HANDOFF.md" ]; then

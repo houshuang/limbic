@@ -37,9 +37,10 @@ class Home:
         self.bin = self.root / 'bin'; self.bin.mkdir()
         for name in ('claude', 'codex'):
             f = self.bin / name; f.write_text('#!/bin/sh\nexit 0\n'); f.chmod(0o755)
+        self.limits = self.root / 'limits.json'; self.limits.write_text(json.dumps({'disk_free_gib': 30, 'memory_pressure_max': 1}))
         self.env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'AGENTS_BUDGET': str(self.policy),
                     'AGENTS_BUDGET_DIR': str(self.holds), 'CODEX_HOME': str(self.root / 'codex'),
-                    'CAMPAIGN_DIR': str(self.C), 'REPO': str(self.root), 'ALLOW_UNWATCHED': '1'}
+                    'CAMPAIGN_DIR': str(self.C), 'LANE_LIMITS_FILE': str(self.limits), 'REPO': str(self.root), 'ALLOW_UNWATCHED': '1'}
 
     def set_claude(self, used):
         ev = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
@@ -76,6 +77,7 @@ class LaunchGateTest(unittest.TestCase):
         r = self.h.launch('sonnet')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('launched lane', r.stdout)
+        self.assertIn('At least 30 GiB free disk', (self.h.C / 'lane/PROMPT.txt').read_text())
 
     def test_override_launches_and_is_logged_in_lane_folder(self):
         r = self.h.launch('gpt-6.1-sol', ALLOW_OVER_BUDGET='1')
