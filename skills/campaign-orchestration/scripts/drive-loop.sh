@@ -2,6 +2,9 @@
 # Usage: drive-loop.sh [--once] <state-dir> <name> <limit-seconds> -- <driver command…>
 # Runs a cache-resuming driver under sleepsafe until it exits 0 or a stop file appears.
 #  - exit 124/125 (sleepsafe awake-time limit / wake) restarts at once: a time limit is not an outcome
+#  - a repeating loop whose driver ran at least $DRIVE_LOOP_MIN_RUN seconds (default 60) and was ended by SIGTERM
+#    (241: sleepsafe's exit for a TERMed child; 143) restarts it without counting a failure: that is a deliberate
+#    worker restart, and a long-lived driver died on its third one. A shorter run ended so is a kill loop and counts.
 #  - any other non-zero exit counts; three in a row writes DRIVER-FAILED.md (log tail) and stops,
 #    so lane-audit.sh and the watcher see a failure instead of a quiet lane
 #  - --once: the first non-zero exit other than 124/125 ends the loop (a release cycle must not rerun itself)
@@ -44,6 +47,7 @@ while true; do
       continue
     fi
   fi
+  began=$SECONDS
   python3 "$scripts/failure_report.py" attempt "$S" -- "$SLEEPSAFE" --name "$name" --limit "$limit" -- "$@"
   code=$?
   echo "$(date -u +%FT%TZ) drive-loop: exit $code"
@@ -52,7 +56,9 @@ while true; do
     python3 "$scripts/deliverables.py" check "$S" --allow-continuation || finish $?
   fi
   (( code == 0 )) && { echo "$(date -u +%FT%TZ) drive-loop: driver finished"; finish 0; }
-  if (( code == 124 || code == 125 )); then failures=0; else failures=$((failures + 1)); fi
+  if (( code == 124 || code == 125 )); then failures=0
+  elif (( ! once && (code == 241 || code == 143) && SECONDS - began >= ${DRIVE_LOOP_MIN_RUN:-60} )); then echo "$(date -u +%FT%TZ) drive-loop: driver terminated (restart, not a failure)"
+  else failures=$((failures + 1)); fi
   if (( code == 77 || failures >= 3 || (once && failures >= 1) )); then
     owner || exit 65
     python3 "$scripts/failure_report.py" promote "$S" || finish $?

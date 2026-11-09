@@ -278,8 +278,8 @@ topic-tree branch had sat for 21 h with a failed gate and no DONE.md. None of th
 was a wrapper or bookkeeping gap. Scripts:
 
 - **`scripts/drive-loop.sh <state> <name> <limit> -- <cmd>`** wraps every cache-resuming driver. A sleepsafe
-  time limit (exit 124/125) restarts immediately, because a limit is not an outcome; three real failures in a
-  row write `DRIVER-FAILED.md` with the log tail. Bare `sleepsafe --limit 3000 -- driver` with nothing
+  time limit (exit 124/125) restarts immediately, because a limit is not an outcome, and so does a driver ended by SIGTERM (241, a
+  deliberate worker restart) after running a minute or more, unless the loop is `--once`; three real failures in a row write `DRIVER-FAILED.md` with the log tail. Bare `sleepsafe --limit 3000 -- driver` with nothing
   around it is how the NLH driver died at 00:05 and stayed dead.
 - **`scripts/lane-audit.sh <repo> <campaign-dirs…> [--loop 60]`** is the coordinator's single status
   check, and its `--loop` form is the overnight monitor. It prints DRIVER-DEAD, DRIVER-QUIET, SESSION-ENDED,
