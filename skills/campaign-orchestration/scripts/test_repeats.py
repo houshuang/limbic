@@ -215,6 +215,39 @@ class KeeperRepeatsTest(unittest.TestCase):
         with mock.patch.object(self.K,'launch',return_value=True): self.K.tend(C,d)
         self.assertNotIn('HANDOFF-IDLE',[e['kind'] for e in self.K.st['events'].values()])
 
+    def test_live_drive_loop_under_jobs_holds_handoff_events_until_it_ends(self):
+        C,d=self.lane(); (d/'HANDOFF.md').write_text('Wait for jobs/reads2/DRIVER-EXIT.')
+        job=d/'jobs'/'reads2'; job.mkdir(parents=True); (job/'engine').write_text('none\n')
+        safe=Path(self.tmp)/'sleepsafe.py'; safe.write_text('#!/bin/bash\nshift 4; shift; exec "$@"\n'); safe.chmod(0o755)
+        proc=subprocess.Popen(['/bin/bash',str(SCRIPTS/'drive-loop.sh'),'--once',str(job),'fixture','60','--','sleep','60'],
+                              cwd=self.tmp,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,
+                              env={**os.environ,'SLEEPSAFE':str(safe)})
+        def stop():
+            try: os.killpg(proc.pid,9)
+            except ProcessLookupError: pass
+            proc.wait()
+        self.addCleanup(stop)
+        deadline=time.time()+20
+        while not ((job/'driver.pid').exists() and (job/'driver.cmd').exists() and lk.alive(job/'driver.pid')):
+            self.assertLess(time.time(),deadline,'drive-loop did not start'); time.sleep(.05)
+        with mock.patch.object(self.K,'launch') as launch: self.K.tend(C,d)
+        launch.assert_not_called(); self.assertEqual([e['kind'] for e in self.K.st['events'].values()],[])
+        with mock.patch.object(lk,'STALL',-1), mock.patch.object(self.K,'launch') as launch: self.K.tend(C,d)
+        launch.assert_called_once()
+        self.K.st['events'].clear()
+        stop()
+        with mock.patch.object(self.K,'launch'): self.K.tend(C,d)
+        self.assertIn('HANDOFF-IDLE',[e['kind'] for e in self.K.st['events'].values()])
+
+    def test_session_that_started_a_job_under_jobs_is_not_a_short_session(self):
+        C,d=self.lane(); job=d/'jobs'/'reads3'; job.mkdir(parents=True)
+        (d/'codex.log').write_text('started the job'); (d/'HANDOFF.md').write_text('Wait for jobs/reads3/DRIVER-EXIT.')
+        (d/'fresh-at').write_text(str(self.t-20)); (d/'session-at').write_text(str(self.t-10))
+        (job/'driver.pid').write_text('99999998'); (job/'DRIVER-EXIT').write_text('0\n')
+        os.utime(d/'codex.log',(self.t-5,self.t-5)); os.utime(job/'driver.pid',(self.t-5,self.t-5))
+        with mock.patch.object(self.K,'run'): self.K.launch(C,d,'fixture')
+        self.assertNotIn('SHORT-SESSION',[e['kind'] for e in self.K.st['events'].values()])
+
     def test_missing_contract_blocks_done_and_reports_named_item(self):
         C,d=self.lane(); (d/'DONE.md').write_text('failed staging'); (d/'READY-1.md').write_text('not accepted'); (d/'EXPECTS').write_text('{"files":["accepted.json"]}')
         self.K.tend(C,d); events=list(self.K.st['events'].values())

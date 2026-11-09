@@ -477,7 +477,7 @@ class Keeper:
             return self.event(d, 'FRESH-LIMIT', f'{n} fresh sessions')
         started = float(read_text(d / 'session-at') or birth(d / 'codex.log'))
         lived = mtime(d / 'codex.log') - started
-        made_driver = any(alive(p / 'driver.pid') or mtime(p / 'driver.pid') >= started for p in driver_dirs(d))
+        made_driver = any(alive(p / 'driver.pid') or mtime(p / 'driver.pid') >= started for p in [*driver_dirs(d), *d.glob('jobs/*')])
         fresh_at = float((d / 'fresh-at').read_text() or 0) if (d / 'fresh-at').exists() else 0
         if (d / 'codex.log').exists() and lived < 300 and not made_driver and fresh_at and started >= fresh_at:
             return self.event(d, 'SHORT-SESSION', f'last fresh session lived {lived:.0f}s and started no driver')
@@ -759,6 +759,9 @@ class Keeper:
                     self.event(d, 'JOB-FINISHED' if code == '0' else 'JOB-FAILED', f'{driver.name}: drive-loop exit {code}', key=f'{driver}|EXIT|{int(mtime(ex))}')
             return
         if self.handoff(d):
+            # A drive-loop under jobs/ that is still writing is the lane's continuation; one silent past STALL is reported.
+            if any(alive(p) and now() - newest_in(p.parent) < STALL for p in d.glob('jobs/*/driver.pid')):
+                return
             # A launched continuation needs no coordinator; a failed one surfaces as SHORT-SESSION or FRESH-LIMIT.
             if self.launch(C, d, 'handoff, no live driver') is not True:
                 self.event(d, 'HANDOFF-IDLE', 'HANDOFF.md without a live driver; continuation still required')
