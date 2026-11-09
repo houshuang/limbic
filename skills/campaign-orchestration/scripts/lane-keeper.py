@@ -496,6 +496,7 @@ class Keeper:
         # Campaigns may carry a copied pre-guard launcher. Use the versioned
         # entrypoint so manual resumes and keeper launches share admission.
         self.run(['env', f'CAMPAIGN_DIR={C}', 'bash', str(SCRIPTS / 'launch.sh'), d.name, *model], self.repo, C / 'autoresume.log')
+        return True
 
     def resume(self, C, d, msg_file, why):
         try:
@@ -758,8 +759,10 @@ class Keeper:
                     self.event(d, 'JOB-FINISHED' if code == '0' else 'JOB-FAILED', f'{driver.name}: drive-loop exit {code}', key=f'{driver}|EXIT|{int(mtime(ex))}')
             return
         if self.handoff(d):
-            self.event(d, 'HANDOFF-IDLE', 'HANDOFF.md without a live driver; continuation still required')
-            return self.launch(C, d, 'handoff, no live driver')
+            # A launched continuation needs no coordinator; a failed one surfaces as SHORT-SESSION or FRESH-LIMIT.
+            if self.launch(C, d, 'handoff, no live driver') is not True:
+                self.event(d, 'HANDOFF-IDLE', 'HANDOFF.md without a live driver; continuation still required')
+            return
         tail = tail_text(d / 'codex.log')
         if TRANSIENT.search(tail):
             streak = L.get('transient', 0)

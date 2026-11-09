@@ -262,7 +262,7 @@ wrappers were called dead or reaped. Shared enforcement now replaces the private
 - Driver launch refuses aliased PID/command/exit/failure markers before writing any status. Preserve legacy links and their targets as evidence, then have the lane owner remove the aliases explicitly; never silently rebind a STOPped sequence. Root and nested liveness require a `driver.cmd` naming that state directory, an existing recorded cwd and a live drive-loop whose argv and cwd agree. A STOP reap requires the same positive ownership proof and preserves independently owned descendant lanes; a same-name sleepsafe elsewhere is never a kill target.
 - The keeper follows root and immediate child folders containing `driver.cmd` or `driver.pid` for liveness,
   restart, exit/failure, progress and orphan protection. Status/dashboard scans follow them too. No root symlinks.
-  A HANDOFF with no live driver raises `HANDOFF-IDLE`; the existing short-session guard still prevents repeat churn.
+  A HANDOFF with no live driver is resumed by the keeper; `HANDOFF-IDLE` is raised only when that launch did not start, and the existing short-session guard still prevents repeat churn.
 - Invoke `scripts/lane-audit.sh …` directly via its executable shebang. Accidental `bash lane-audit.sh …` re-execs zsh.
 
 - STOPped lanes and idle handoffs older than 24 hours without RETIRED raise actionable `PARKED-STALE`, at most once per 24 hours across acknowledgments/reloads. Old idle handoffs require a coordinator decision. Launch/resume checks any existing `~/.agents/lanes/<lane>.json` against a present Git root and matching branch before changing handoff/session files or spawning. Missing/released paths refuse; do not recreate old parked work or duplicate its replacement lane.

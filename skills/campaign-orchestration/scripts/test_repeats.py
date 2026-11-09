@@ -210,6 +210,11 @@ class KeeperRepeatsTest(unittest.TestCase):
         with mock.patch.object(self.K,'launch'): self.K.tend(C,d)
         self.assertIn('HANDOFF-IDLE',[e['kind'] for e in self.K.st['events'].values()])
 
+    def test_handoff_that_the_keeper_resumes_itself_does_not_start_a_coordinator(self):
+        C,d=self.lane(); (d/'HANDOFF.md').write_text('Next I will implement admissions.')
+        with mock.patch.object(self.K,'launch',return_value=True): self.K.tend(C,d)
+        self.assertNotIn('HANDOFF-IDLE',[e['kind'] for e in self.K.st['events'].values()])
+
     def test_missing_contract_blocks_done_and_reports_named_item(self):
         C,d=self.lane(); (d/'DONE.md').write_text('failed staging'); (d/'READY-1.md').write_text('not accepted'); (d/'EXPECTS').write_text('{"files":["accepted.json"]}')
         self.K.tend(C,d); events=list(self.K.st['events'].values())
