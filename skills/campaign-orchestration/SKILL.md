@@ -70,6 +70,8 @@ Read this before launching worker lanes, and add to it after every incident
 - **The model name picks the engine.** A model matching `opus|sonnet|haiku|fable|claude-*` starts
   `claude -p … --model <m> --permission-mode bypassPermissions --session-id <uuid> --output-format stream-json
   --verbose` instead, with `ANTHROPIC_API_KEY` unset (subscription, not API billing); the effort argument is ignored.
+  As root (alif) `launch_environment.py` exports `IS_SANDBOX=1`, which claude needs for bypassPermissions, to launch,
+  resume and drive-loop alike.
   launch.sh writes `session id: <uuid>` into codex.log first, so the same log, pid, `model` and `session-at` files
   serve both engines. To switch a lane, write `sonnet medium` (or `opus high`) into `<lane>/model`: the keeper's
   next launch uses it, and a resume of a lane whose last session is not a Claude session

@@ -45,6 +45,10 @@ def environment(lane, engine=None, *, path=None):
     # Both the keeper service and manual ssh launches must use alif's login.
     if socket.gethostname().split('.')[0].startswith('alif') or str(Path(lane).absolute()).startswith(('/srv/agents/skard/', '/srv/media/agents/skard/')):
         exports['CODEX_HOME'] = '/opt/alif/.codex'
+    # claude refuses bypassPermissions as root without IS_SANDBOX. One export here reaches launch.sh, resume.sh and
+    # drive-loop drivers alike: on 9 Nov the keeper's automatic resume of a Claude lane on alif exited 1 without it.
+    if os.geteuid() == 0:
+        exports['IS_SANDBOX'] = '1'
     if engine:
         executable = shutil.which(engine, path=path)
         if not executable:

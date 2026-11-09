@@ -1,7 +1,8 @@
 """Regressions for the repeated incidents of 9 Nov 2026 (lane tooling-repeat-incidents-20261109)."""
-import os, subprocess, sys, tempfile, unittest
+import json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 S = Path(__file__).resolve().parent
+import test_lane_keeper as fixture
 SLEEPSAFE = Path.home() / '.agents/bin/sleepsafe.py'
 
 # Runs 1..3 end by SIGTERM, the way a supervisor restarts the worker; run 4 finishes.
@@ -45,6 +46,37 @@ class DriveLoopRestart(unittest.TestCase):
         r, runs = self.loop('--once')
         self.assertEqual((r.returncode, runs), (241, 1), r.stdout + r.stderr)
         self.assertTrue((self.lane / 'DRIVER-FAILED.md').exists())
+
+
+class RootClaudeResume(unittest.TestCase):
+    """claude as root refuses --dangerously-skip-permissions/bypassPermissions unless IS_SANDBOX is set (alif)."""
+    run_script = fixture.ClaudeEngineTest.run_script
+    claude_session = fixture.ClaudeEngineTest.claude_session
+
+    def setUp(self):
+        fixture.ClaudeEngineTest.setUp(self)
+        # The keeper's environment need not carry IS_SANDBOX (a systemd drop-in did; the scripts must not rely on it).
+        self.env.pop('IS_SANDBOX', None)
+        (self.bin / 'claude').write_text(
+            '#!/usr/bin/env python3\nimport json,os,sys\n'
+            'if os.geteuid() == 0 and not os.environ.get("IS_SANDBOX"):\n'
+            '    print("--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons",'
+            ' file=sys.stderr); sys.exit(1)\n'
+            f'open({str(self.calls)!r},"a").write(json.dumps({{"bin":"claude","argv":sys.argv[1:],'
+            '"sandbox":os.environ.get("IS_SANDBOX")})+"\\n")\n')
+        self.expected = '1' if os.geteuid() == 0 else None
+
+    def test_resume_sets_is_sandbox_as_root(self):
+        sid = '11111111-2222-3333-4444-555555555555'
+        (self.d / 'codex.log').write_text(f'session id: {sid}\n'); (self.d / 'model').write_text('opus high\n')
+        self.claude_session(sid)
+        calls = self.run_script('resume.sh', str(self.C), 'lane', str(self.msg))
+        self.assertEqual([(c['bin'], c['sandbox']) for c in calls], [('claude', self.expected)])
+        self.assertNotIn('cannot be used with root', (self.d / 'codex.log').read_text())
+
+    def test_launch_sets_is_sandbox_as_root(self):
+        calls = self.run_script('launch.sh', 'lane', 'opus')
+        self.assertEqual([(c['bin'], c['sandbox']) for c in calls], [('claude', self.expected)])
 
 
 if __name__ == '__main__':
