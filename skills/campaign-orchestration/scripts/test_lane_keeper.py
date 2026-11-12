@@ -628,6 +628,36 @@ class FrictionTest(unittest.TestCase):
         self.assertIn('DONE',[e['kind'] for e in self.K.st['events'].values()])
 
 
+    def test_review_on_ended_lane_raises_review_event(self):
+        C,d=self.lane()
+        (d/'STOP').write_text('stopped')
+        (d/'DONE.md').write_text('fix ready; needs independent review')
+        touch(d/'DONE.md',self.t)
+        (d/'HANDLED').write_text('done acknowledged')
+        touch(d/'HANDLED',self.t+1)
+        self.K.tend(C,d)
+        self.assertFalse(self.K.st['events'])
+        (d/'REVIEW.md').write_text('## Verdict\nAPPROVE after 1 must-fix')
+        touch(d/'REVIEW.md',self.t+2)
+        self.K.tend(C,d)
+        self.assertEqual([e['kind'] for e in self.K.st['events'].values()],['REVIEW'])
+        self.K.clear_events({})
+        (d/'HANDLED').write_text('must-fix applied')
+        touch(d/'HANDLED',self.t+3)
+        self.K.tend(C,d)
+        self.assertFalse(self.K.st['events'])
+
+    def test_old_or_live_lane_review_raises_nothing(self):
+        C,d=self.lane()
+        (d/'REVIEW.md').write_text('## Verdict\nAPPROVE')
+        touch(d/'REVIEW.md',self.t-2*86400)
+        self.K.tend(C,d)
+        self.assertNotIn('REVIEW',[e['kind'] for e in self.K.st['events'].values()])
+        (d/'pid').write_text(str(os.getpid()))
+        touch(d/'pid',self.t); touch(d/'REVIEW.md',self.t+1)
+        self.K.tend(C,d)
+        self.assertNotIn('REVIEW',[e['kind'] for e in self.K.st['events'].values()])
+
 class SessionGuardTest(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
