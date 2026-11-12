@@ -658,6 +658,26 @@ class FrictionTest(unittest.TestCase):
         self.K.tend(C,d)
         self.assertNotIn('REVIEW',[e['kind'] for e in self.K.st['events'].values()])
 
+    def test_review_on_stale_stopped_lane_still_raises_review_event(self):
+        C,d=self.lane()
+        (d/'STOP').write_text('stopped yesterday')
+        touch(d/'STOP',self.t-2*86400)
+        (d/'REVIEW.md').write_text('## Verdict\nAPPROVE after 1 must-fix')
+        touch(d/'REVIEW.md',self.t)
+        self.K.tend(C,d)
+        self.assertIn('REVIEW',[e['kind'] for e in self.K.st['events'].values()])
+
+    def test_review_left_to_restarted_worker_when_keeper_continues_lane(self):
+        C,d=self.lane()
+        (d/'HANDOFF.md').write_text('continue the queue')
+        touch(d/'HANDOFF.md',self.t-60)
+        (d/'REVIEW.md').write_text('## Verdict\nAPPROVE after 1 must-fix')
+        touch(d/'REVIEW.md',self.t)
+        with mock.patch.object(self.K,'launch',return_value=True) as launch:
+            self.K.tend(C,d)
+        launch.assert_called_once()
+        self.assertNotIn('REVIEW',[e['kind'] for e in self.K.st['events'].values()])
+
 class SessionGuardTest(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)

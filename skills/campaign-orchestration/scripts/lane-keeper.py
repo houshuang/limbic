@@ -681,6 +681,19 @@ class Keeper:
                        key=f'{d}|PARKED-STALE|{int(now() // 86400)}')
         return True  # stale handoffs require a coordinator decision, never an automatic duplicate launch
 
+    def final_close(self, d):
+        close = self.closing(d)
+        if close and close.startswith('READY-') and self.handoff(d) and mtime(d / 'HANDOFF.md') > mtime(d / close):
+            return None   # checkpoint already reported; a handoff written after it says the queue goes on
+        return close
+
+    def restarts_itself(self, d):
+        """True when tend() would relaunch or resume this lane's session rather than wait for a coordinator."""
+        if (d / 'STOP').exists() or not (d / 'pid').exists() or self.final_close(d):
+            return False
+        handoffs = list(d.glob('HANDOFF*.md'))
+        return not handoffs or now() - max(map(mtime, handoffs)) < 86400
+
     def tend(self, C, d):
         L = self.lane(d)
         drivers = driver_dirs(d)
@@ -698,6 +711,14 @@ class Keeper:
             return
         progress = max(newest_in(p) for p in drivers)
         quiet = now() - progress
+        # A review that lands after the lane's worker exited has nobody to act on it (12 Nov: two must-fix reviews sat
+        # 25 and 40 min). Wake the coordinator, unless this tick restarts the worker, which then reads it itself.
+        # Checked before parked_stale, which returns early for lanes stopped over a day ago.
+        review = mtime(d / 'REVIEW.md')
+        if (not s_alive and not d_alive and review > self.acked(d) and now() - review < 86400
+                and not self.restarts_itself(d)):
+            self.event(d, 'REVIEW', f'REVIEW.md written {stamp(review)} with no live session or driver: apply its '
+                       'must-fixes or integrate, then write HANDLED', key=f'{d}|REVIEW|{int(review)}')
         if self.parked_stale(d, s_alive or d_alive):
             return
         if not s_alive and not d_alive and not (d / 'STOP').exists():
@@ -738,15 +759,7 @@ class Keeper:
                 self.event(d, 'QUIET', f'{"session" if s_alive else "driver"} running, lane folder silent {quiet/60:.0f} min',
                            key=f'{d}|QUIET|{bucket}')
             return
-        # A review that lands after the lane's worker exited has nobody to act on it (12 Nov: two must-fix reviews sat
-        # 25 and 40 min). Wake the coordinator to apply or integrate it; HANDLED acknowledges it.
-        review = mtime(d / 'REVIEW.md')
-        if review > self.acked(d) and now() - review < 86400:
-            self.event(d, 'REVIEW', f'REVIEW.md written {stamp(review)} with no live session or driver: apply its '
-                       'must-fixes or integrate, then write HANDLED', key=f'{d}|REVIEW|{int(review)}')
-        close = self.closing(d)
-        if close and close.startswith('READY-') and self.handoff(d) and mtime(d / 'HANDOFF.md') > mtime(d / close):
-            close = None   # checkpoint already reported above; a handoff written after it says the queue goes on
+        close = self.final_close(d)
         if close:
             if mtime(d / close) > self.acked(d):
                 self.event(d, close.split('.')[0].split('-')[0], f'{close} written {stamp(mtime(d / close))}',
