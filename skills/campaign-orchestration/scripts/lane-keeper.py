@@ -1532,6 +1532,11 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         """Repo-owned disk commands: "disk_hooks": {"hourly": [argv], "on_floor": [argv]} (argv lists, run in the repo)."""
         H = self.cfg.get('disk_hooks') or {}
         D = self.st.setdefault('disk_hooks', {})
+        # A reap beside a release export stole its CPU and disk three times on 13 Nov; the cycle's own guard handles disk.
+        hold = Path(self.cfg.get('disk_hooks_pause_file', self.state_dir / 'RELEASE-CYCLE-RUNNING'))
+        holder = re.search(r'^pid=(\d+)', read_text(hold) or '', re.M)
+        if holder and alive(hold, holder.group(1)):
+            return
         floor = disk_free_gb(str(self.repo)) < self.cfg.get('disk_floor_gb', 30)
         due = [('hourly', 3600)] + ([('on_floor', 3600)] if floor else [])
         for name, gap in due:

@@ -277,6 +277,16 @@ class NotifyFilterTest(unittest.TestCase):
             self.assertEqual(kinds, ['READY', 'BUDGET-HOLD', 'AUTONOMY-EXPIRED'])
 
 
+def _hook_lines(path, n, timeout=5):
+    """Disk hooks run detached; wait for their output instead of racing them."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if path.exists() and len(path.read_text().split()) >= n:
+            break
+        time.sleep(0.05)
+    return sorted(path.read_text().split()) if path.exists() else []
+
+
 class DiskHookTest(unittest.TestCase):
     def test_hourly_and_floor_hooks_run_at_most_hourly(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -288,7 +298,23 @@ class DiskHookTest(unittest.TestCase):
                                                       'on_floor': [['sh', '-c', 'echo f >> hooks.log']]}}))
             K = lk.Keeper(cfg)
             K.disk_hooks(); K.disk_hooks()
-            self.assertEqual((tmp / 'repo/hooks.log').read_text().split(), ['h', 'f'])
+            self.assertEqual(_hook_lines(tmp / 'repo/hooks.log', 2), ['f', 'h'])
+
+    def test_hooks_wait_while_a_release_cycle_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp); (tmp / 'repo').mkdir(); (tmp / 'state').mkdir()
+            (tmp / 'state/RELEASE-CYCLE-RUNNING').write_text(f'pid={os.getpid()}\nstage=export\n')
+            cfg = tmp / 'c.json'
+            cfg.write_text(json.dumps({'repo': str(tmp / 'repo'), 'campaigns': [], 'state': str(tmp / 'state'),
+                                       'disk_floor_gb': 10 ** 6,
+                                       'disk_hooks': {'hourly': [['sh', '-c', 'echo h >> hooks.log']],
+                                                      'on_floor': [['sh', '-c', 'echo f >> hooks.log']]}}))
+            K = lk.Keeper(cfg)
+            K.disk_hooks()
+            self.assertEqual(_hook_lines(tmp / 'repo/hooks.log', 1, timeout=1), [])
+            (tmp / 'state/RELEASE-CYCLE-RUNNING').write_text('pid=999999999\n')   # stale file: hooks run
+            K.disk_hooks()
+            self.assertEqual(_hook_lines(tmp / 'repo/hooks.log', 2), ['f', 'h'])
 
 
 class CapacityTest(unittest.TestCase):
