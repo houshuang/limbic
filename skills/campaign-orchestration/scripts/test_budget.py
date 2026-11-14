@@ -353,7 +353,7 @@ class CapacityTest(unittest.TestCase):
             K = lk.Keeper(cfg); K.dry = True
             K.capacity_event()
             self.assertEqual(K.st['events'], {})
-            q.write_text(q.read_text() + '- [ ] Afterword chapter for the songbook\n')
+            q.write_text(q.read_text() + '- [ ] Afterword chapter for the songbook. FB-551 waits on it.\n')
             K.capacity_event()
             self.assertIn('1 open queue items', list(K.st['events'].values())[0]['detail'])
 

@@ -112,7 +112,7 @@ COORD_LIVE = 1200
 # Events a coordinator may read but that never justify starting one: the lane is healthy and waiting, or the keeper
 # already acted (reaped). A lane silent for STALL seconds (QUIET → STALLED) is actionable.
 # An open line that only states a wait is not launchable work; counting it started three coordinators on 14 Nov.
-WAIT_LINE = re.compile(r'^\s*- \[ \]\s*(\*\*)?After\b|\bwaits? on\b|\bafter the next (export|release)|→\s*integrator', re.I)
+WAIT_LINE = re.compile(r'^\s*- \[ \]\s*(\*\*)?(After\b|[^.;]{0,100}?(\bwaits? on\b|\bafter the next (export|release)\b|→\s*integrator))', re.I)
 INFO_KINDS = {'HEAVY-WAIT', 'QUIET', 'ORPHAN', 'STOPPED-BUT-RUNNING', 'STALE-PREVIEW',
               'BUDGET-HOLD', 'BUDGET-OK', 'AUTONOMY-ENDING', 'AUTONOMY-EXPIRED', 'COORDINATOR-RATE-LIMIT',
               'CAPACITY-HELD'}
