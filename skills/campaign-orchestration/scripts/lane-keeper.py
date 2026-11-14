@@ -111,6 +111,8 @@ TRANSCRIPT_TAIL = 1_000_000  # bounded I/O even for a multi-hundred-MB session
 COORD_LIVE = 1200
 # Events a coordinator may read but that never justify starting one: the lane is healthy and waiting, or the keeper
 # already acted (reaped). A lane silent for STALL seconds (QUIET → STALLED) is actionable.
+# An open line that only states a wait is not launchable work; counting it started three coordinators on 14 Nov.
+WAIT_LINE = re.compile(r'^\s*- \[ \]\s*(\*\*)?After\b|\bwaits? on\b|\bafter the next (export|release)|→\s*integrator', re.I)
 INFO_KINDS = {'HEAVY-WAIT', 'QUIET', 'ORPHAN', 'STOPPED-BUT-RUNNING', 'STALE-PREVIEW',
               'BUDGET-HOLD', 'BUDGET-OK', 'AUTONOMY-ENDING', 'AUTONOMY-EXPIRED', 'COORDINATOR-RATE-LIMIT',
               'CAPACITY-HELD'}
@@ -1504,7 +1506,7 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         q = Path(c['queue']) if c.get('queue') else None
         if not q or not q.exists():
             return
-        open_items = [l for l in read_text(q).splitlines() if l.lstrip().startswith('- [ ]')]
+        open_items = [l for l in read_text(q).splitlines() if l.lstrip().startswith('- [ ]') and not WAIT_LINE.search(l)]
         running = len(self.running_lanes())
         target = c.get('target_lanes', 4)
         C = self.st.setdefault('capacity', {})

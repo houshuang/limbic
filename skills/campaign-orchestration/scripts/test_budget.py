@@ -339,6 +339,24 @@ class CapacityTest(unittest.TestCase):
             self.assertEqual(K.st['events'], {})            # nothing open
             self.assertNotIn('IDLE-CAPACITY', lk.INFO_KINDS)  # actionable: it starts a coordinator
 
+    def test_wait_lines_are_not_launchable(self):
+        # 14 Nov 01:36, 08:04, 10:00: «- [ ]» lines that only state a wait each started a coordinator.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp); (tmp / 'repo').mkdir(); (tmp / 'state').mkdir()
+            q = tmp / 'state/QUEUE.md'
+            q.write_text('- [ ] After release 19 is promoted : set the four topics\n'
+                         '- [ ] Stream scratch figures: waits on the next full release-dry\n'
+                         '- [ ] FB-676 lists → integrator after the next export\n')
+            cfg = tmp / 'c.json'
+            cfg.write_text(json.dumps({'repo': str(tmp / 'repo'), 'campaigns': [], 'state': str(tmp / 'state'),
+                                       'capacity': {'queue': str(q), 'target_lanes': 2, 'every_minutes': 60}}))
+            K = lk.Keeper(cfg); K.dry = True
+            K.capacity_event()
+            self.assertEqual(K.st['events'], {})
+            q.write_text(q.read_text() + '- [ ] Afterword chapter for the songbook\n')
+            K.capacity_event()
+            self.assertIn('1 open queue items', list(K.st['events'].values())[0]['detail'])
+
 
 class ReportTest(unittest.TestCase):
     def test_status_written_and_digest_once_per_slot(self):
