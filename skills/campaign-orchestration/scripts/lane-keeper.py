@@ -1115,6 +1115,13 @@ class Keeper:
                     f.unlink(); removed = f'; removed {f}'
             except (OSError, ValueError):
                 pass
+            # A retired session's lease otherwise counts as a live coordinator until it expires (18 Nov 2026).
+            with open(self.k / 'lease.lock', 'w') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                holder = self.lease()
+                if holder and str(holder.get('owner', '')) in (sid, f'coordinator-{sid[:8]}'):
+                    (self.k / 'LEASE').unlink(missing_ok=True)
+                    removed += f'; released lease {holder["owner"]}'
         self.log(f'RETIRE coordinator {sid or "(no session id)"}{removed}')
 
     def handover(self):

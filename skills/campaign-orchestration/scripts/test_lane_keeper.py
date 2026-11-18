@@ -67,6 +67,19 @@ class RetireTest(unittest.TestCase):
         self.assertFalse(f.exists())
         self.assertIsNone(self.K.coordinator_live())
 
+    def test_retire_releases_the_retiring_sessions_own_lease(self):
+        # 18 Nov 2026: cb7ccee9 retired at 17:27 holding `coordinator-cb7ccee9` to 18:11; the lease
+        # counted as a live coordinator, so a green main and an approved lane sat unhandled.
+        self.K.set_lease('coordinator-cb7ccee9', 45)
+        self.K.retire('cb7ccee9-a251-42ab-a5fc-f21c0dc8066a')
+        self.assertIsNone(self.K.lease())
+        self.assertIsNone(self.K.coordinator_live())
+
+    def test_retire_keeps_a_lease_held_by_someone_else(self):
+        self.K.set_lease('coordinator-11111111', 45)
+        self.K.retire('cb7ccee9-a251-42ab-a5fc-f21c0dc8066a')
+        self.assertEqual(self.K.lease()['owner'], 'coordinator-11111111')
+
     def test_newer_signals_count_after_retire(self):
         self.retire_at(self.t - 100)
         touch(self.K.k / 'watch.heartbeat', self.t - 5)
