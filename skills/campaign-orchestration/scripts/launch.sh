@@ -28,7 +28,7 @@ prompt="You are the $engine worker for lane $lane. Your brief follows; it is com
 
 Waiting rule: never end a turn on a waiting statement and never rely on a background shell, because a headless session stops its background tasks after its last turn. For a job over about 8 minutes, start it detached under drive-loop.sh --once in its own job folder, write HANDOFF.md naming that folder and what to do when it ends, and then finish.
 
-Resource limit (current, from the shared limit file; it overrides any number in the brief, a handoff or an addendum): $limit_text
+Resource limit (current, from the shared limit file; it overrides any number in the brief, a handoff or an addendum): $limit_text A disk refusal while a main check or export runs is usually temporary: recheck every 2 minutes in a foreground loop for up to 30 minutes before you write a blocked handoff.
 
 $(cat "$brief")"
 if [ -f "$C/$lane/HANDOFF.md" ]; then
