@@ -110,5 +110,24 @@ class CodexResumeModel(unittest.TestCase):
         argv = self.run_script('resume.sh', str(self.C), 'lane', str(self.msg))[0]['argv']
         self.assertNotIn('-m', argv); self.assertEqual(argv[-2:], [sid, 'MESSAGE-FIXTURE'])
 
+class DriverFailedMessagePerLane(unittest.TestCase):
+    """Two drivers failing in one tick: each lane's resume reads its own report, not the last one written
+    (skard, 19 Nov 2026: the Bergen session was sent the FB-610 lane's failure report)."""
+    setUp = fixture.FrictionTest.setUp
+    lane = fixture.FrictionTest.lane
+
+    def test_each_lane_keeps_its_own_failure_message(self):
+        from unittest import mock
+        C, first = self.lane(); second = C / 'other'; second.mkdir(); (second / 'pid').write_text('99999999')
+        for d in (first, second):
+            job = d / 'job'; job.mkdir(); (job / 'driver.pid').write_text('99999999')
+            (job / 'DRIVER-FAILED.md').write_text('# Driver failure\nKeyError')
+        with mock.patch.object(fixture.lk, 'owns_process', return_value=True), mock.patch.object(self.K, 'resume') as resume:
+            self.K.tend(C, first); self.K.tend(C, second)
+        sent = {call.args[1].name: call.args[2].read_text() for call in resume.call_args_list}
+        self.assertEqual(set(sent), {'lane', 'other'})
+        for name, d in (('lane', first), ('other', second)):
+            self.assertIn(str(d / 'job/DRIVER-FAILED.md'), sent[name])
+
 if __name__ == '__main__':
     unittest.main()

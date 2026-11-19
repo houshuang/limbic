@@ -663,7 +663,7 @@ class Keeper:
             self.event(d, 'DRIVER-FAILED', read_text(failed)[:1200], key=f'{driver}|DF|{int(mtime(failed))}')
             if (d / 'pid').exists() and L.get('driver_failed') != int(mtime(failed)):
                 L['driver_failed'] = int(mtime(failed))
-                self.resume(C, d, self.msg('msg-driver-failed.md', MSG_DRIVER_FAILED + '\nFailure report: ' + str(failed)), 'driver failed'); return True
+                self.resume(C, d, self.msg(f'msg-driver-failed-{d.name}.md', MSG_DRIVER_FAILED + '\nFailure report: ' + str(failed)), 'driver failed'); return True
             return True
         return False
 
