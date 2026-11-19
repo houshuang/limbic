@@ -79,5 +79,36 @@ class RootClaudeResume(unittest.TestCase):
         self.assertEqual([(c['bin'], c['sandbox']) for c in calls], [('claude', self.expected)])
 
 
+class CodexResumeModel(unittest.TestCase):
+    """A resumed Codex session runs on the lane's model, not on the default of ~/.codex/config.toml (skard, 19 Nov 2026)."""
+    run_script = fixture.ClaudeEngineTest.run_script
+
+    def setUp(self):
+        fixture.ClaudeEngineTest.setUp(self)
+        self.env['CODEX_HOME'] = str(self.root / 'codex-home')
+
+    def codex_session(self):
+        sid = '01a1f33b-6a6a-7a90-94e7-4c28ac0b5eb0'
+        f = self.root / f'codex-home/sessions/2026/11/19/rollout-{sid}.jsonl'; f.parent.mkdir(parents=True)
+        f.write_text(json.dumps({'type': 'session_meta', 'payload': {'id': sid}}) + '\n')
+        return sid
+
+    def test_resume_passes_the_lane_model_and_effort(self):
+        sid = self.codex_session()
+        (self.d / 'codex.log').write_text(f'session id: {sid}\n'); (self.d / 'model').write_text('gpt-6.1-sol medium\n')
+        calls = self.run_script('resume.sh', str(self.C), 'lane', str(self.msg))
+        self.assertEqual([c['bin'] for c in calls], ['codex'])
+        argv = calls[0]['argv']
+        self.assertEqual(argv[:2], ['exec', 'resume'])
+        self.assertEqual(argv[argv.index('-m') + 1], 'gpt-6.1-sol')
+        self.assertEqual(argv[argv.index('-c') + 1], 'model_reasoning_effort=medium')
+        self.assertEqual(argv[-2:], [sid, 'MESSAGE-FIXTURE'])
+
+    def test_resume_without_a_model_file_keeps_the_codex_default(self):
+        sid = self.codex_session()
+        (self.d / 'codex.log').write_text(f'session id: {sid}\n')
+        argv = self.run_script('resume.sh', str(self.C), 'lane', str(self.msg))[0]['argv']
+        self.assertNotIn('-m', argv); self.assertEqual(argv[-2:], [sid, 'MESSAGE-FIXTURE'])
+
 if __name__ == '__main__':
     unittest.main()

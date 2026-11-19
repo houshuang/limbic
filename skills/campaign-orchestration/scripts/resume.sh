@@ -32,9 +32,12 @@ runner=$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve
 python3 "$runner" archive "$C/$lane"
 caf=(); command -v caffeinate >/dev/null && caf=(caffeinate -i)
 date +%s > "$C/$lane/session-at"   # Linux has no file birth time: the keeper reads the session start here
+# Codex resumes on the default of config.toml unless told; the lane's model file is the one it was launched with.
+codex_model=(); [[ -n ${model[0]:-} ]] && codex_model=(-m "${model[0]}")
+[[ -n ${model[1]:-} ]] && codex_model+=(-c "model_reasoning_effort=${model[1]}")
 if [[ -n $claude_lane ]]; then
   nohup ${caf[@]+"${caf[@]}"} python3 "$runner" session "$C/$lane" -- env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u LANE_SESSION_GUARDED "$LANE_EXECUTABLE" -p --resume "$sid" "$(cat "$msg")" --permission-mode bypassPermissions --output-format stream-json --verbose < /dev/null >> "$C/$lane/codex.log" 2>&1 &
 else
-nohup ${caf[@]+"${caf[@]}"} python3 "$runner" session "$C/$lane" -- env -u OPENAI_API_KEY -u LANE_SESSION_GUARDED "$LANE_EXECUTABLE" exec resume --dangerously-bypass-approvals-and-sandbox "$sid" "$(cat "$msg")" < /dev/null >> "$C/$lane/codex.log" 2>&1 &
+nohup ${caf[@]+"${caf[@]}"} python3 "$runner" session "$C/$lane" -- env -u OPENAI_API_KEY -u LANE_SESSION_GUARDED "$LANE_EXECUTABLE" exec resume ${codex_model[@]+"${codex_model[@]}"} --dangerously-bypass-approvals-and-sandbox "$sid" "$(cat "$msg")" < /dev/null >> "$C/$lane/codex.log" 2>&1 &
 fi
 echo $! > "$C/$lane/pid"; echo "resumed $lane session $sid"
