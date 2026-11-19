@@ -1254,7 +1254,7 @@ retire refuses an over-long or run-together handover, so fix it and retire again
             return
         (self.k / 'coordinator-prompt.txt').write_text(prompt)
         (self.k / 'coordinator.session').write_text(reservation + '\n')
-        command = self.coordinator_cmd(prompt, sid)
+        command = self.coordinator_cmd(prompt, sid, c.get('model'))
         if engine == 'codex':
             prompt_file = out.with_suffix('.prompt.txt')
             prompt_file.write_text(prompt)
@@ -1319,8 +1319,10 @@ retire refuses an over-long or run-together handover, so fix it and retire again
             lock.close()
 
     @staticmethod
-    def coordinator_cmd(prompt, sid):
-        return [*CAFFEINATE, 'claude', '-p', prompt, '--permission-mode', 'bypassPermissions', '--session-id', sid,
+    def coordinator_cmd(prompt, sid, model=None):
+        # without --model a Claude coordinator runs on the account default, the most expensive tier
+        pin = ['--model', model] if model and CLAUDE_MODEL.match(model) else []
+        return [*CAFFEINATE, 'claude', '-p', prompt, *pin, '--permission-mode', 'bypassPermissions', '--session-id', sid,
                 '--output-format', 'stream-json', '--verbose']
 
     # runaways

@@ -302,6 +302,19 @@ class RetireTest(unittest.TestCase):
         self.assertIn('--verbose', cmd)
         self.assertIn('--session-id sid-1', joined)
 
+    def test_claude_coordinator_runs_on_configured_model(self):
+        self.K.cfg['coordinator']={'engine':'claude','model':'opus'}
+        self.K.st['events']={'k':{'lane':'/lane','kind':'READY','detail':'checkpoint'}}
+        with mock.patch.object(self.K,'coordinator_live',return_value=None), mock.patch.object(lk.subprocess,'Popen') as popen:
+            popen.return_value.pid=99999999
+            self.K.maybe_start_coordinator()
+        command=popen.call_args.args[0]
+        self.assertIn('claude', command)
+        self.assertEqual(command[command.index('--model')+1], 'opus')
+
+    def test_claude_coordinator_ignores_a_codex_model_name(self):
+        self.assertNotIn('--model', lk.Keeper.coordinator_cmd('p', 'sid-1', 'gpt-6.1-sol'))
+
     def test_codex_successor_uses_adapter_and_run_specific_retirement(self):
         self.K.cfg['coordinator']={'engine':'codex','model':'fixture-model','effort':'medium'}
         self.K.st['events']={'k':{'lane':'/lane','kind':'READY','detail':'checkpoint'}}
