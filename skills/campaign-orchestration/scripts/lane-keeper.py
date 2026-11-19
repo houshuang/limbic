@@ -1427,6 +1427,14 @@ retire refuses an over-long or run-together handover, so fix it and retire again
                 if value.isdigit() and int(value) in table and owns_process(folder, int(value), table[int(value)]['cmd']):
                     owned.append((lane, int(value)))
         protected |= descendants(table, [pid for _, pid in owned])
+        # A drive-loop deeper than driver_dirs (<lane>/<work>/reading-job) is only protected, never given STOP or
+        # resume handling, and only when its own driver.pid and driver.cmd prove it (19 Nov 12:21 reap).
+        lane_roots = [str(lane.resolve()).rstrip('/') + '/' for _, lane in lanes]
+        for p, r in table.items():
+            state = re.search(r'drive-loop\.sh\s+(?:--once\s+)?(/\S+)', r['cmd'])
+            if (p not in protected and state and any(str(Path(state[1]).resolve()).startswith(x) for x in lane_roots)
+                    and read_text(Path(state[1]) / 'driver.pid') == str(p) and owns_process(Path(state[1]), p, r['cmd'])):
+                protected |= {p} | descendants(table, [p])
         # STOPPED-BUT-RUNNING
         for root, d in [(d, p) for _, d in lanes for p in driver_dirs(d)]:
             stop = root / 'STOP'

@@ -996,6 +996,22 @@ class RunawayTest(RunawayFixture, unittest.TestCase):
         K = self.keeper(reap_orphans=True); self.scan(K)
         self.assertEqual(self.kinds(K), []); self.assertEqual(self.killed, [])
 
+    def test_owned_drive_loop_two_folders_deep_is_not_reaped(self):
+        # 19 Nov 12:21: the ORPHAN pass killed <lane>/mac-reading/reading-job at 31 minutes
+        (self.d / 'HANDOFF.md').write_text('reading')
+        job = self.d / 'mac-reading' / 'reading-job'; job.mkdir(parents=True)
+        (job / 'driver.cmd').write_text(json.dumps({'args': ['--once', str(job), 'reader', '30', '--', 'python3', 'r.py'], 'cwd': str(self.d)}))
+        (job / 'driver.pid').write_text('800')
+        self.proc(800, f'/bin/bash /x/drive-loop.sh --once {job} reader 30 -- python3 r.py'); self.cwd[800] = str(self.d)
+        self.proc(801, 'python3 r.py', ppid=800, pgid=800)
+        # Same command, but the marker names another pid: no protection by command text alone
+        fake = self.d / 'other' / 'job'; fake.mkdir(parents=True)
+        (fake / 'driver.cmd').write_text(json.dumps({'args': ['--once', str(fake), 'reader', '30', '--', 'python3', 'r.py'], 'cwd': str(self.d)}))
+        (fake / 'driver.pid').write_text('1')
+        self.proc(900, f'/bin/bash /x/drive-loop.sh --once {fake} reader 30 -- python3 r.py'); self.cwd[900] = str(self.d)
+        K = self.keeper(reap_orphans=True); self.scan(K)
+        self.assertEqual(self.killed, [[900]])
+
     def test_keeper_never_reaps_its_own_tree(self):
         self.proc(os.getpid(), f'python3 {self.wt}/lane-keeper.py tick')
         K = self.keeper(reap_orphans=True); self.scan(K)
