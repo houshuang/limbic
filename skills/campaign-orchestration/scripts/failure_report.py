@@ -2,10 +2,12 @@
 import json
 from pathlib import Path
 import re
+import os
 import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -18,6 +20,85 @@ def auth_failure(text):
     return any(AUTH.search(line) and re.search(
         r'PacketFailure|CodexCLIError|\bERROR\b|^Error:|^error:|"type"\s*:\s*"error"', line)
         for line in text.splitlines())
+
+
+def fresh_auth_failure(text, lines=20):
+    """Provider status is the attempt's last words, not any 401 it once printed (19 Nov: a reader that recovered after
+    a login renewal and ended its queue normally was marked AUTHENTICATION-FAILED by its early 401 lines)."""
+    return auth_failure('\n'.join(text.splitlines()[-lines:]))
+
+
+def process_table():
+    """pid -> (ppid, pgid, start); the start time tells a recycled pid from the process that was seen."""
+    try:
+        out = subprocess.run(['ps', '-axo', 'pid=,ppid=,pgid=,lstart='], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    rows = {}
+    for line in out.splitlines():
+        fields = line.split(None, 3)
+        if len(fields) == 4 and all(f.isdigit() for f in fields[:3]):
+            rows[int(fields[0])] = (int(fields[1]), int(fields[2]), fields[3].strip())
+    return rows
+
+
+def process_tree(root, rows=None):
+    """The root and every descendant still attached to it, with their (ppid, pgid, start)."""
+    rows = process_table() if rows is None else rows
+    if root not in rows:
+        return {}
+    found, frontier = {root}, [root]
+    while frontier:
+        frontier = [pid for pid, row in rows.items() if row[0] in frontier and pid not in found]
+        found.update(frontier)
+    return {pid: rows[pid] for pid in found}
+
+
+def stop_tree(snapshot, grace=10.0):
+    """TERM, then KILL after grace, every process of a recorded tree that is still the same process.
+
+    sleepsafe starts its command in a new session and dies on SIGTERM without stopping it, so killing only
+    drive-loop's group left release_cycle.sh children running under pid 1 (20 Nov 13:45). A child group whose
+    leader is in the tree is signalled whole; our own group (drive-loop's) only process by process."""
+    own = os.getpgrp()
+
+    def same(current):
+        return {pid for pid, row in snapshot.items() if pid != os.getpid() and pid in current and current[pid][2] == row[2]}
+
+    def send(sig, pids):
+        groups = {snapshot[pid][1] for pid in pids if snapshot[pid][1] != own and snapshot[pid][1] in pids}
+        for group in groups:
+            try:
+                os.killpg(group, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        for pid in pids:
+            if snapshot[pid][1] not in groups:
+                try:
+                    os.kill(pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    pass
+
+    pids = same(process_table())
+    if not pids:
+        return
+    send(signal.SIGTERM, pids)
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        pids = same(process_table())
+        # A zombie (exited, not yet reaped by its parent) needs no signal.
+        if not pids or all(_zombie(pid) for pid in pids):
+            return
+    send(signal.SIGKILL, pids)
+
+
+def _zombie(pid):
+    try:
+        out = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.strip().startswith('Z') or not out.strip()
 
 
 def tail_lines(path):
@@ -78,7 +159,9 @@ def render(lane, argv, code, log=None, reason='', since=None):
             sections.append(('Additional log (command not recorded)', None, None, path))
             if len(sections) >= 5:
                 break
-    auth = any(auth_failure(tail(path)) for _, _, _, path in sections)
+    # During an attempt (since given) only its own log speaks for the provider; other logs in the lane may hold
+    # lines from before the attempt started. An inspection of an old lane reads them all.
+    auth = any(auth_failure(tail(path)) for _, _, _, path in (sections[:1] if since is not None else sections))
     text = '# Driver failure\n\nExit code: ' + str(code) + '\n'
     try:
         text += '\nRecorded driver.pid: ' + (lane / 'driver.pid').read_text().strip() + '\n'
@@ -103,8 +186,12 @@ def write(lane, argv, code, log=None, reason='', since=None):
     return message
 
 
-def run(lane, argv, *, publish=True, inherited=False):
-    """Tee to a unique attempt log even when the caller redirects elsewhere."""
+def run(lane, argv, *, publish=True, inherited=False, own_tree=False):
+    """Tee to a unique attempt log even when the caller redirects elsewhere.
+
+    own_tree (drive-loop attempts): a TERM/INT/HUP, or the death of our parent drive-loop, stops the command's whole
+    process tree, including groups and sessions it started itself; so does the command dying by a signal. A lane
+    session (inherited) must outlive the shell that started it, so it never watches its parent."""
     lane = Path(lane)
     started = time.time()
     logs = lane / 'driver-attempts'
@@ -119,17 +206,41 @@ def run(lane, argv, *, publish=True, inherited=False):
             nonlocal auth, pending
             stream.write(chunk); stream.flush()
             pending = pending + chunk
-            auth = auth or auth_failure(pending.decode(errors='replace'))
             pending = pending[-65536:]
 
         try:
             process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=None if inherited else subprocess.PIPE, stderr=subprocess.STDOUT)
             previous = {}
+            seen = {'tree': {}, 'stopping': False}
+            parent = os.getppid()
+
+            def stop(reason):
+                if seen['stopping']:
+                    return
+                seen['stopping'] = True
+                stream.write(('[failure_report] ' + reason + ': stopping the process tree\n').encode()); stream.flush()
+                threading.Thread(target=stop_tree, args=({**seen['tree'], **process_tree(process.pid)},), daemon=True).start()
+
+            def watch():
+                pause = 1   # catch sleepsafe's child soon after it starts, then poll gently
+                while process.poll() is None:
+                    tree = process_tree(process.pid)
+                    if tree:
+                        seen['tree'] = tree
+                    if os.getppid() != parent:
+                        stop('drive-loop (pid ' + str(parent) + ') is gone')
+                    time.sleep(pause); pause = 5
+
             def forward(signum, frame):
+                if own_tree:
+                    stop('signal ' + str(signum))
+                    return
                 try:
                     process.send_signal(signum)
                 except ProcessLookupError:
                     pass
+            if own_tree:
+                threading.Thread(target=watch, daemon=True).start()
             for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
                 previous[signum] = signal.signal(signum, forward)
             if not inherited:
@@ -153,11 +264,16 @@ def run(lane, argv, *, publish=True, inherited=False):
                         record(chunk)
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
+            if own_tree and (code < 0 or seen['stopping'] or code in (143, 241)):
+                # The command ended by a signal: what it started in its own groups (sleepsafe's child) must not
+                # outlive it. A command that exited by itself keeps whatever it detached on purpose.
+                stop_tree(seen['tree'])
             code = 128 - code if code < 0 else code
         except OSError as error:
             stream.write((str(error) + '\n').encode()); stream.flush()
             code = 127
     process_code = code
+    auth = fresh_auth_failure(pending.decode(errors='replace'))
     if auth and code == 0:
         code = 77
     if code:
@@ -175,7 +291,7 @@ def run(lane, argv, *, publish=True, inherited=False):
 def main():
     mode, lane = sys.argv[1:3]
     if mode in ('run', 'attempt'):
-        return run(lane, sys.argv[4:], publish=mode == 'run')
+        return run(lane, sys.argv[4:], publish=mode == 'run', own_tree=mode == 'attempt')
     if mode == 'promote':
         reports = list((Path(lane) / 'driver-attempts').glob('*.md'))
         archive(lane)

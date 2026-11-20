@@ -11,6 +11,10 @@
 # Writes its own pid to <state-dir>/driver.pid and its arguments to driver.cmd; on exit it writes DRIVER-EXIT
 # (the exit code, or «term»). lane-keeper.py restarts a drive-loop that was killed (no DRIVER-EXIT, or «term»),
 # so stop one deliberately with <state-dir>/STOP, never with kill alone.
+# Stopping ends the whole tree: a STOP (without PAUSED) ends the running attempt within ~5 s; TERM/INT/HUP and exit
+# stop it too. failure_report.py attempt then stops every descendant, also the groups sleepsafe starts, and does the same
+# when drive-loop itself is killed with SIGKILL (20 Nov: three release_cycle.sh children outlived their stopped
+# drivers). lane-keeper.py pause (STOP + PAUSED) still lets the current step finish.
 # Budget: a repeating loop waits (does not stop) while ~/.agents/budget/HOLD-<engine> exists (written by lane-keeper
 # from budget.py); <state-dir>/engine names the engine (default codex; «none» for drivers that call no model).
 # --once jobs (release cycles, gates) never wait.
@@ -32,7 +36,17 @@ echo $$ > "$S/driver.pid"
 python3 -c 'import json, os, sys; print(json.dumps({"cwd": os.getcwd(), "args": sys.argv[1:]}))' \
   $([[ $once == 1 ]] && echo --once) "$S" "$name" "$limit" -- "$@" > "$S/driver.cmd"
 python3 "$scripts/deliverables.py" archive "$S"
-trap 'owner && echo term > "$S/DRIVER-EXIT"; exit 143' TERM INT HUP
+child=
+stop_child() {   # TERM the running attempt (it stops its own tree), KILL it if it has not ended in DRIVE_LOOP_STOP_GRACE s
+  [[ -n $child ]] && kill -0 "$child" 2>/dev/null || return 0
+  kill -TERM "$child" 2>/dev/null
+  local i=0
+  while kill -0 "$child" 2>/dev/null && (( i < ${DRIVE_LOOP_STOP_GRACE:-30} )); do sleep 1; i=$((i + 1)); done
+  kill -0 "$child" 2>/dev/null && kill -KILL "$child" 2>/dev/null
+  wait "$child" 2>/dev/null; child=
+}
+trap 'stop_child; owner && echo term > "$S/DRIVER-EXIT"; exit 143' TERM INT HUP
+trap 'stop_child' EXIT
 finish() { owner && echo "$1" > "$S/DRIVER-EXIT"; exit "$1"; }
 failures=0
 while true; do
@@ -48,9 +62,21 @@ while true; do
     fi
   fi
   began=$SECONDS
-  python3 "$scripts/failure_report.py" attempt "$S" -- "$SLEEPSAFE" --name "$name" --limit "$limit" -- "$@"
-  code=$?
+  # In the background, so a TERM to drive-loop runs its trap at once instead of after the attempt.
+  python3 "$scripts/failure_report.py" attempt "$S" -- "$SLEEPSAFE" --name "$name" --limit "$limit" -- "$@" &
+  child=$!
+  ( while kill -0 "$child" 2>/dev/null; do
+      if [[ -e $S/STOP && ! -e $S/PAUSED ]]; then
+        echo "$(date -u +%FT%TZ) drive-loop: stop file; stopping the running driver"; kill -TERM "$child" 2>/dev/null; break
+      fi
+      sleep ${DRIVE_LOOP_STOP_POLL:-5}
+    done ) &
+  watcher=$!
+  wait "$child"; code=$?; child=
+  kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
   echo "$(date -u +%FT%TZ) drive-loop: exit $code"
+  # A step ended by the stop file is a stop, not a failure; a step that failed by itself is still reported.
+  [[ -e $S/STOP && ! -e $S/PAUSED ]] && (( code == 143 || code == 241 )) && { echo "$(date -u +%FT%TZ) drive-loop: stop file"; finish 0; }
   if (( code == 0 )); then
     owner || exit 65
     python3 "$scripts/deliverables.py" check "$S" --allow-continuation || finish $?

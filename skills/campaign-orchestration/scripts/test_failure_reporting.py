@@ -179,6 +179,22 @@ class FailureReporting(unittest.TestCase):
         self.assertEqual([e['kind'] for e in keeper.st['events'].values()], ['LAUNCH-REFUSED'])
         self.assertFalse((lane.parent / 'autoresume.log').exists())
 
+    def test_early_401_then_normal_queue_end_is_not_auth_failure(self):
+        # 19 Nov 10:35: the reader hit 401s before the login was renewed, then ended its queue normally with exit 0.
+        lane = self.capture('alif-auth')
+        script = ("import sys; sys.stdout.write(open(sys.argv[1]).read())\n"
+                  "for i in range(25): print('outcome', i, 'ok')\n"
+                  "print('PUBLIC-DOMAIN QUEUE ENDED 62 outcomes')")
+        r = self.call(sys.executable, str(S / 'deliverables.py'), 'run', str(lane), '--',
+                      sys.executable, '-c', script, str(lane / 'auth.log'))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((lane / 'DRIVER-FAILED.md').exists())
+        # The same lines as the attempt's last words are still a provider failure.
+        r = self.call(sys.executable, str(S / 'deliverables.py'), 'run', str(lane), '--',
+                      sys.executable, '-c', "import sys; print('starting'); sys.stdout.write(open(sys.argv[1]).read())",
+                      str(lane / 'auth.log'))
+        self.assertEqual(r.returncode, 77)
+
     def test_normal_incident_discussion_is_not_auth_failure(self):
         lane = self.root / 'lane'; lane.mkdir()
         r = self.call(sys.executable, str(S / 'deliverables.py'), 'run', str(lane), '--',
