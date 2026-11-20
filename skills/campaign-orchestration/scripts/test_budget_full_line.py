@@ -1,5 +1,5 @@
 import os, sys, unittest
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'scripts'))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import budget
 
 POLICY = {'reserve': {'codex': 0}, 'slack': 5, 'pacing': {'codex': 'ceiling'}, 'mode': {'codex': 'normal'}}
