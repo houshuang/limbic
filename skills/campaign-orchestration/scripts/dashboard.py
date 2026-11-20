@@ -27,7 +27,7 @@ Every action is appended to <state>/keeper/dashboard-audit.jsonl.
 
 A feed prints {"panels": [panel…]}; a panel is {"id", "title", "pills": [[label, n]…], "rows": [[label, value, url?]…],
 "groups": [{"title", "open": bool, "columns": [...], "rows": [{"id", "cells": [...], "url"}]}], "links": [[label, url]],
-"actions": [action names], "prioritise": bool}. With "prioritise", rows with an id get an owner-priority selector;
+"actions": [action names], "prioritise": bool, "place": "top"|"main"|"side"}. With "prioritise", rows with an id get an owner-priority selector;
 choices are stored in <state>/OWNER-PRIORITIES.json, which coordinators read.
 """
 from driver_state import driver_dirs, owns_process
@@ -1066,7 +1066,7 @@ class Page:
             return '<section class="mut">collecting…</section>'
         prios = S.get('priorities', {})
         fe = self.feeds(S, prios)
-        left = self.lanes(S) + self.waiting(S) + self.queue(S) + ''.join(h for p, h in fe if p == 'main')
+        left = ''.join(h for p, h in fe if p == 'top') + self.lanes(S) + self.waiting(S) + self.queue(S) + ''.join(h for p, h in fe if p == 'main')
         right = (self.overseer(S) + self.health(S) + ''.join(h for p, h in fe if p == 'side') + self.schedule(S) + self.incidents(S) + self.audit(S))
         name = self.C.cfg.get('name', Path(self.C.cfg['repo']).name)
         top = (f'<header><h1>{E(name)} keeper</h1><span class="mut">{time.strftime("%a %d %b %H:%M:%S", time.localtime(S["t"]))}</span>'
