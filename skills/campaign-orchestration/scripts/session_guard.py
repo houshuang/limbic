@@ -116,6 +116,14 @@ def main():
                 else:
                     print(f'refused: lane {lane.name} already has a live session (pid {pid})');return 3
         except (FileNotFoundError,ValueError): pass
+        # A session wrapper holds session.live.lock for its whole life, whatever pid file a caller wrote.
+        live=os.open(str(lane/'session.live.lock'),os.O_CREAT|os.O_RDWR|getattr(os,'O_NOFOLLOW',0),0o600)
+        try:
+            fcntl.flock(live,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f'refused: lane {lane.name} already has a live session (session.live.lock held)');return 3
+        finally:
+            os.close(live)
         try: recent=time.time()-float((lane/'session-at').read_text())<120
         except (FileNotFoundError,ValueError): recent=False
         if recent:

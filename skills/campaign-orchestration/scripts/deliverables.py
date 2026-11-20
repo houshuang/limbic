@@ -4,6 +4,7 @@
 Paths are relative to the lane state directory; commit.repo is relative to it too.
 Used by drive-loop and detached launch/resume, without changing lanes that have no contract.
 """
+import fcntl
 import os
 import time
 import json
@@ -147,6 +148,25 @@ def check(lane, *, allow_continuation=False):
     return 0
 
 
+LIVE_LOCK = 'session.live.lock'
+
+
+def hold_live_session(lane):
+    """(fd, None) while this process is the lane's only live session, else (None, holder pid text).
+
+    The lock lives as long as the session wrapper: two copies of one session in one worktree (fb727, 20 Nov 12:10)
+    cannot both run. The descriptor is not inherited, so a driver the session detaches never keeps it."""
+    fd = os.open(str(Path(lane) / LIVE_LOCK), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        holder = os.read(fd, 64).decode(errors='replace').strip()
+        os.close(fd)
+        return None, holder
+    os.ftruncate(fd, 0); os.write(fd, str(os.getpid()).encode())
+    return fd, None
+
+
 def main():
     mode, lane = sys.argv[1:3]
     if mode == 'check':
@@ -154,6 +174,15 @@ def main():
     if mode == 'archive':
         archive(lane, ('DRIVER-FAILED.md', 'DRIVER-EXIT', 'SESSION-EXIT'))
         return 0
+    if mode == 'session':
+        live, holder = hold_live_session(lane)
+        if live is None:
+            # Leave the live session's pid and exit status alone; the caller's pid file now names us.
+            print(f'refused: lane {Path(lane).name} already has a live session (pid {holder or "unknown"}, {LIVE_LOCK})', flush=True)
+            if holder.isdigit():
+                time.sleep(0.5)   # after the launching shell's own `echo $! > pid`
+                (Path(lane) / 'pid').write_text(holder + '\n')
+            return 3
     code = run(lane, sys.argv[4:], inherited=mode == 'session')
     if code == 0 and not live_driver(lane, children_only=True):
         code = check(lane)
