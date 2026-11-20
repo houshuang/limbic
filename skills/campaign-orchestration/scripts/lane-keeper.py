@@ -6,7 +6,10 @@ Run by launchd every two minutes (`tick`). Reads the repo's .coordinator.json:
      "handover_glob": "*HANDOVER*.md", "coordinator": {"max_starts_per_day": 16, "min_gap_minutes": 10}}
 
 Per lane folder (one with pid or driver.pid), when its worker session is gone:
-  - HANDOFF.md (or a HANDOFF.<n>.md newer than the session) and no live driver → fresh session (campaign launch.sh)
+  - HANDOFF.md (or a HANDOFF.<n>.md newer than the session) and no live driver → fresh session (campaign launch.sh);
+    after two short sessions in a row that leave HANDOFF.md as it was, the next fresh session waits 15 min, doubling to
+    2 h (RELAUNCH-HELD, once per wait), unless HANDOFF.md changes, a STOP/PAUSED appears or the engine's use drops 5+
+    points. A STOP in the lane, or in a job folder newer than the lane's last handoff, prevents any relaunch.
   - 429 / capacity in the log tail → resume the same session after a backoff, without a cap
   - ended with no DONE / READY / HANDOFF → resume it twice with msg-keeper-continue, then wake the coordinator
   - its drive-loop was killed (driver.cmd, no DRIVER-EXIT) → restart the drive-loop, no session needed
@@ -68,6 +71,9 @@ Optional config keys:
       text is mailed through notify.cmd.
   "notify": {"cmd": "/srv/agents/bin/notify", "min_gap_minutes": 30}
       new events are mailed in one batch at most once per gap
+  "released_unintegrated": {"hours": 6, "lookback_days": 3, "main_ref": "main"}   (false turns it off)
+      RELEASED-UNINTEGRATED (actionable, under the keeper dir) once per lane and branch head: a ~/.agents/lanes row of
+      this repo with "released": true, no integration record, whose branch is not on main that long after release
   "detach": ["systemd-run", "--scope", "--quiet", "--collect"]
       prefix for every command the keeper starts, so lanes leave a systemd timer's cgroup instead of dying with it
 Runaway checks (each tick; events are reported once per process, under the keeper dir — ack it to clear them):
@@ -107,6 +113,9 @@ TRANSIENT = re.compile(r'at capacity|429 Too Many|retry limit'
                        r'|"error":\s*"rate_limit"|"rate_limit_info":\s*\{"status":\s*"rejected"', re.I)
 CLAUDE_MODEL = re.compile(r'^(opus|sonnet|haiku|fable|claude-)')
 FRESH_LIMIT, CONTINUE_LIMIT, QUIET = 25, 2, 3600
+# A session shorter than REPEAT_SHORT that leaves HANDOFF.md unchanged repeats its predecessor; after two in a row the
+# next fresh session waits REPEAT_BASE, doubling up to REPEAT_MAX (20 Nov 12:29: fb726 relaunched into its own floor).
+REPEAT_SHORT, REPEAT_BASE, REPEAT_MAX = 300, 900, 7200
 TRANSCRIPT_TAIL = 1_000_000  # bounded I/O even for a multi-hundred-MB session
 COORD_LIVE = 1200
 # Events a coordinator may read but that never justify starting one: the lane is healthy and waiting, or the keeper
@@ -115,7 +124,7 @@ COORD_LIVE = 1200
 WAIT_LINE = re.compile(r'^\s*- \[ \]\s*(\*\*)?(After\b|[^.;]{0,100}?(\bwaits? on\b|\bafter the next (export|release)\b|→\s*integrator))', re.I)
 INFO_KINDS = {'HEAVY-WAIT', 'QUIET', 'ORPHAN', 'STOPPED-BUT-RUNNING', 'STALE-PREVIEW',
               'BUDGET-HOLD', 'BUDGET-OK', 'AUTONOMY-ENDING', 'AUTONOMY-EXPIRED', 'COORDINATOR-RATE-LIMIT',
-              'CAPACITY-HELD'}
+              'CAPACITY-HELD', 'RELAUNCH-HELD'}
 NOTIFY_ALWAYS = {'BUDGET-HOLD', 'AUTONOMY-ENDING', 'AUTONOMY-EXPIRED', 'COORDINATOR-RATE-LIMIT'}   # informational, but the owner must know
 STALL = 3 * 3600
 PROTECT_PATTERNS = [r'seal-to-box', r'sleepsafe\.py --name seal-']
@@ -466,10 +475,61 @@ class Keeper:
             (d / 'HANDOFF.md').write_text(later[0].read_text())
         return bool(later)
 
+    def stopped(self, d):
+        """The STOP that parks this lane: its own, or a job folder's written after the lane's last handoff (a worker
+        that stops its own job before handing off still gets its continuation)."""
+        if (d / 'STOP').exists():
+            return d / 'STOP'
+        last = max([mtime(p) for p in d.glob('HANDOFF*.md')] or [0])
+        for job in [*driver_dirs(d)[1:], *d.glob('jobs/*')]:
+            if (job / 'STOP').exists() and mtime(job / 'STOP') >= last:
+                return job / 'STOP'
+        return None
+
+    def engine_used(self, engine):
+        match = re.search(r'(\d+(?:\.\d+)?)% used', str(getattr(self, 'gates', {}).get(engine, (True, ''))[1]))
+        return float(match[1]) if match else None
+
+    def relaunch_held(self, d, started, lived):
+        """True while a lane that keeps handing off the same text in short sessions must wait (see REPEAT_*)."""
+        L = self.lane(d)
+        digest = hashlib.sha256(read_text(d / 'HANDOFF.md').encode()).hexdigest()[:16]
+        R = L.get('repeat')
+        if not isinstance(R, dict) or R.get('handoff') != digest:
+            # The session that wrote this handoff made progress; count only the sessions after it.
+            R = L['repeat'] = {'handoff': digest, 'short': 0, 'seen': started}
+        if started and started != R.get('seen') and (d / 'codex.log').exists():
+            R.update(seen=started, ended=mtime(d / 'codex.log'), short=R.get('short', 0) + 1 if lived < REPEAT_SHORT else 0)
+        if R.get('short', 0) < 2:
+            return False
+        engine = self.lane_engine(d)
+        used = self.engine_used(engine)
+        if R.get('used') is None:
+            R['used'] = used
+        elif used is not None and used <= R['used'] - 5:   # the engine's window reset: a budget floor may have lifted
+            L.pop('repeat', None)
+            return False
+        until = R.get('ended', 0) + min(REPEAT_MAX, REPEAT_BASE * 2 ** (R['short'] - 2))
+        if now() >= until:
+            return False   # one more try; another short repeat doubles the wait
+        if R.get('reported') != R['short']:
+            R['reported'] = R['short']
+            self.event(d, 'RELAUNCH-HELD', f'{R["short"]} short sessions in a row left HANDOFF.md unchanged; next fresh '
+                       f'session after {stamp(until)} unless HANDOFF.md changes, a STOP/PAUSED is written and removed, or '
+                       f'{engine} use drops', key=f'{d}|RELAUNCH-HELD|{digest}|{R["short"]}')
+        return True
+
     def launch(self, C, d, why):
         # A live owned child driver is already the lane's continuation.
         if any(alive(p / 'driver.pid') for p in driver_dirs(d)):
             return
+        stop = self.stopped(d)
+        if stop:
+            L = self.lane(d)
+            if L.get('stop_logged') != f'{stop}|{int(mtime(stop))}':
+                L['stop_logged'] = f'{stop}|{int(mtime(stop))}'
+                self.log(f'HELD {d.name}: {stop} prevents a fresh session')
+            return 'held'
         try:
             require_lane_workspace(d)
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -479,6 +539,8 @@ class Keeper:
             return self.event(d, 'FRESH-LIMIT', f'{n} fresh sessions')
         started = float(read_text(d / 'session-at') or birth(d / 'codex.log'))
         lived = mtime(d / 'codex.log') - started
+        if self.relaunch_held(d, started, lived):
+            return 'held'
         made_driver = any(alive(p / 'driver.pid') or mtime(p / 'driver.pid') >= started for p in [*driver_dirs(d), *d.glob('jobs/*')])
         fresh_at = float((d / 'fresh-at').read_text() or 0) if (d / 'fresh-at').exists() else 0
         if (d / 'codex.log').exists() and lived < 300 and not made_driver and fresh_at and started >= fresh_at:
@@ -501,6 +563,8 @@ class Keeper:
         return True
 
     def resume(self, C, d, msg_file, why):
+        if (d / 'STOP').exists():   # a parked lane is never resumed (its job folders' STOPs only stop fresh sessions)
+            return
         try:
             require_lane_workspace(d)
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -579,6 +643,65 @@ class Keeper:
             path.unlink()
         return True
 
+    INTEGRATED_KEYS = ('integrated_commit', 'integrated_utc', 'integration_receipt', 'bundle_commit', 'removed_utc')
+    CLOSED_STATUS = re.compile(r'removed|merged|reconciled|historical|archived|superseded|abandoned|closed|complete', re.I)
+
+    def released_unintegrated(self):
+        """RELEASED-UNINTEGRATED once per lane and head: a registry row of this repo marked released, with no integration
+        record, whose branch head is not on main `hours` (6) after release. 18–19 Nov: for1739-fornbref waited a night
+        unnoticed. Rows older than lookback_days (3) are history; each row's git check runs at most hourly."""
+        cfg = self.cfg.get('released_unintegrated', {})
+        if cfg is False or not isinstance(cfg, dict) or cfg.get('enabled') is False:
+            return
+        hours, lookback = float(cfg.get('hours', 6)), float(cfg.get('lookback_days', 3)) * 86400
+        main = cfg.get('main_ref', 'main')
+        registry = Path(os.environ.get('LANE_REGISTRY_DIR', Path.home() / '.agents/lanes'))
+        repo = self.repo.resolve()
+        checked = self.st.setdefault('released_checked', {})
+        reported = self.st.setdefault('released_reported', {})
+        t, current = now(), set()
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+
+        def git(*args):
+            return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, timeout=30, env=env)
+
+        for f in registry.glob('*.json'):
+            m = mtime(f); age = t - m
+            if age < hours * 3600 or age > lookback:
+                continue
+            key = str(f); current.add(key)
+            seen = checked.get(key)
+            if isinstance(seen, dict) and seen.get('m') == int(m) and t - seen.get('t', 0) < 3600:
+                continue
+            checked[key] = {'m': int(m), 't': t}
+            try:
+                row = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            if (not isinstance(row, dict) or row.get('released') is not True or any(row.get(k) for k in self.INTEGRATED_KEYS)
+                    or self.CLOSED_STATUS.search(str(row.get('status') or ''))):
+                continue
+            root, path, branch = row.get('shared_root'), row.get('path'), row.get('branch')
+            try:
+                mine = Path(root).resolve() == repo if isinstance(root, str) and root else (
+                    isinstance(path, str) and repo in Path(path).resolve().parents)
+            except (OSError, ValueError):
+                mine = False
+            if not mine or not isinstance(branch, str) or not branch:
+                continue
+            head = git('rev-parse', '-q', '--verify', f'refs/heads/{branch}^{{commit}}').stdout.strip()
+            if not head or git('merge-base', '--is-ancestor', head, main).returncode != 1:
+                continue   # gone, on main, or git could not tell
+            name = str(row.get('lane') or f.stem)
+            if reported.get(name) == head:
+                continue
+            reported[name] = head
+            self.event(self.k, 'RELEASED-UNINTEGRATED', f'{name}: released {age / 3600:.0f} h ago (registry mtime), branch '
+                       f'{branch} at {head[:9]} is not on {main} and the registry records no integration ({f})',
+                       key=f'released|{name}|{head}', name=name)
+        for key in [k for k in checked if k not in current]:
+            del checked[key]
+
     def check_release_scope(self):
         """A scope contains commits or paths to READY files containing commit IDs."""
         configured = self.cfg.get('release_scope')
@@ -645,7 +768,8 @@ class Keeper:
             self.event(d, 'DRIVER-OWNER', 'refused invalid/aliased driver ownership: ' + str(cmd))
             return True
         exit_note = (driver / 'DRIVER-EXIT').read_text().strip() if (driver / 'DRIVER-EXIT').exists() else None
-        if (driver / 'driver.pid').exists() and cmd.exists() and exit_note in (None, 'term') and not (driver / 'DRIVER-FAILED.md').exists():
+        if ((driver / 'driver.pid').exists() and cmd.exists() and exit_note in (None, 'term') and not (driver / 'DRIVER-FAILED.md').exists()
+                and not (driver / 'STOP').exists()):   # a stopped job stays stopped, however its drive-loop ended
             spec = driver_spec(driver)
             name = [a for a in spec['args'] if a != '--once'][1]
             if subprocess.run(['pgrep', '-f', f'sleepsafe.py --name {name} '], capture_output=True).returncode == 0:
@@ -698,6 +822,8 @@ class Keeper:
 
     def tend(self, C, d):
         L = self.lane(d)
+        if (d / 'STOP').exists() or (d / 'PAUSED').exists():
+            L.pop('repeat', None)   # an owner's park and release restarts the short-session count
         drivers = driver_dirs(d)
         s_alive, d_alive = alive(d / 'pid'), any(alive(p / 'driver.pid') for p in drivers)
         # Retirement is an explicit disposition of this execution, including
@@ -784,7 +910,7 @@ class Keeper:
             if any(alive(p) and now() - newest_in(p.parent) < STALL for p in d.glob('jobs/*/driver.pid')):
                 return
             # A launched continuation needs no coordinator; a failed one surfaces as SHORT-SESSION or FRESH-LIMIT.
-            if self.launch(C, d, 'handoff, no live driver') is not True:
+            if self.launch(C, d, 'handoff, no live driver') not in (True, 'held'):
                 self.event(d, 'HANDOFF-IDLE', 'HANDOFF.md without a live driver; continuation still required')
             return
         tail = tail_text(d / 'codex.log')
@@ -1626,6 +1752,10 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         except Exception as e:
             self.log(f'ERROR prune: {e!r}')
         self.check_release_scope()
+        try:
+            self.released_unintegrated()
+        except Exception as e:
+            self.log(f'ERROR released lanes: {e!r}')
         self.schedule_events()
         try:
             self.capacity_event()
