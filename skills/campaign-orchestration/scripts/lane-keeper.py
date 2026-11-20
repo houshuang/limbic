@@ -1198,6 +1198,7 @@ class Keeper:
         starts.append(now())
         S['same'] = S.get('same', 0) + 1 if keys == S.get('last_keys') else 1
         S.update(last=now(), last_keys=keys, starts=S['starts'] + 1, stuck_noted=False)
+        (self.k / 'COORDINATOR-STUCK.md').unlink(missing_ok=True)
         handover = self.handover()
         script = SCRIPTS / 'lane-keeper.py'
         remote = remote_ack_lanes(pending)
