@@ -193,9 +193,7 @@ def gate(engine, P=None, t=None, snap=None):
     if (S.get('five_blocked') or S.get('five_used', 0) >= 95) and t < S.get('five_resets_at', 0):
         return False, (f'{engine} five-hour window {S.get("five_used", 0):.0f}% used; resets '
                        f'{time.strftime("%H:%M", time.localtime(S["five_resets_at"]))}'), info
-    if used >= 100:   # the provider's usage-limit reply does not always set rate_limit_reached_type
-        return False, f'{engine} limit reached; resets {time.strftime("%a %H:%M", time.localtime(S["resets_at"]))}', info
-    if used > line:
+    if used > line or used >= 100:   # a usage-limit reply does not always set rate_limit_reached_type
         return False, (f'{engine} {used:.0f}% used, pacing line {line:.0f}% (reserve {reserve}%, '
                        f'resets {time.strftime("%a %H:%M", time.localtime(S["resets_at"]))})'), info
     return True, f'{engine} {used:.0f}% used of a {line:.0f}% line', info
