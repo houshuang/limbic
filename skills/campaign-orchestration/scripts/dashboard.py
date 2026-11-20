@@ -752,7 +752,7 @@ th{color:var(--mut);font-weight:500;font-size:12px;border-top:0}tr:first-child t
 .pill.ok{background:color-mix(in srgb,var(--ok) 18%,transparent)}.pill.warn{background:color-mix(in srgb,var(--warn) 20%,transparent)}
 .pill.bad{background:color-mix(in srgb,var(--bad) 20%,transparent)}
 .prog{font:12px ui-monospace,Menlo,monospace;color:var(--mut);max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 10px}.kv div{overflow-wrap:anywhere}.kv div:nth-child(odd){color:var(--mut)}
+.kv{display:grid;grid-template-columns:fit-content(40%) minmax(0,1fr);gap:2px 10px}.kv div{overflow-wrap:anywhere}.kv div:nth-child(odd){color:var(--mut)}
 button,select{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:5px;padding:1px 7px;cursor:pointer}
 button:hover{border-color:var(--acc)}button.main{border-color:var(--acc);color:var(--acc)}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
