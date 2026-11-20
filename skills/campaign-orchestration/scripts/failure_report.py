@@ -215,18 +215,26 @@ def run(lane, argv, *, publish=True, inherited=False, own_tree=False):
             parent = os.getppid()
 
             def stop(reason):
+                # Called from a signal handler too: only a flag here. Writing the buffered log (which the main thread
+                # may be writing) would raise a reentrant-call error and leave the tree running.
                 if seen['stopping']:
                     return
                 seen['stopping'] = True
-                stream.write(('[failure_report] ' + reason + ': stopping the process tree\n').encode()); stream.flush()
-                threading.Thread(target=stop_tree, args=({**seen['tree'], **process_tree(process.pid)},), daemon=True).start()
+
+                def work():
+                    try:
+                        stream.write(('[failure_report] ' + reason + ': stopping the process tree\n').encode()); stream.flush()
+                    except (OSError, ValueError, RuntimeError):
+                        pass
+                    stop_tree({**seen['tree'], **process_tree(process.pid)})
+                threading.Thread(target=work, daemon=True).start()
 
             def watch():
                 pause = 1   # catch sleepsafe's child soon after it starts, then poll gently
                 while process.poll() is None:
-                    tree = process_tree(process.pid)
-                    if tree:
-                        seen['tree'] = tree
+                    # Merged, never replaced: a snapshot taken after sleepsafe died holds only its zombie, and the
+                    # child it orphaned must still be stopped. stop_tree checks start times, so old entries are safe.
+                    seen['tree'] = {**seen['tree'], **process_tree(process.pid)}
                     if os.getppid() != parent:
                         stop('drive-loop (pid ' + str(parent) + ') is gone')
                     time.sleep(pause); pause = 5

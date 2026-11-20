@@ -528,7 +528,8 @@ class Keeper:
             L = self.lane(d)
             if L.get('stop_logged') != f'{stop}|{int(mtime(stop))}':
                 L['stop_logged'] = f'{stop}|{int(mtime(stop))}'
-                self.log(f'HELD {d.name}: {stop} prevents a fresh session')
+                self.event(d, 'RELAUNCH-HELD', f'{stop} (newer than the last handoff) prevents a fresh session; remove it '
+                           'to continue the lane', key=f'{d}|RELAUNCH-HELD|{stop}|{int(mtime(stop))}')
             return 'held'
         try:
             require_lane_workspace(d)

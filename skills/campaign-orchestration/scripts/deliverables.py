@@ -157,12 +157,16 @@ def hold_live_session(lane):
     The lock lives as long as the session wrapper: two copies of one session in one worktree (fb727, 20 Nov 12:10)
     cannot both run. The descriptor is not inherited, so a driver the session detaches never keeps it."""
     fd = os.open(str(Path(lane) / LIVE_LOCK), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        holder = os.read(fd, 64).decode(errors='replace').strip()
-        os.close(fd)
-        return None, holder
+    for attempt in range(10):   # session_guard probes this lock for a moment; only a lasting holder refuses
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if attempt == 9:
+                holder = os.read(fd, 64).decode(errors='replace').strip()
+                os.close(fd)
+                return None, holder
+            time.sleep(0.2)
     os.ftruncate(fd, 0); os.write(fd, str(os.getpid()).encode())
     return fd, None
 
