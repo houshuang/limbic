@@ -173,6 +173,11 @@ watcher processes were running the next morning.
   lock remains held by inherited descendants after wrapper death, preventing unsafe restart until those descendants exit.
   It records `driver.cmd` and writes `DRIVER-EXIT` when it ends; a drive-loop
   that vanished without one is restarted, unless its sleepsafe child still runs. Stop one with STOP, never kill alone.
+  STOP (without PAUSED) ends the running step within seconds, and every stop (STOP, TERM, even SIGKILL of drive-loop)
+  takes the whole tree with it, including the session sleepsafe starts; a job folder's STOP is never restarted.
+- **One live session per lane.** The session wrapper holds `<lane>/session.live.lock` for its life; a second launch
+  or resume is refused. A lane whose short sessions keep writing the same HANDOFF.md is held (RELAUNCH-HELD) with a
+  doubling wait up to 2 h; a released lane whose branch is not on main 6 h later raises RELEASED-UNINTEGRATED.
   `--once` is for jobs that must not rerun on failure (release cycles); a driver-only folder's exit becomes an event.
 - **Outcomes that need judgement are events** (READY-*, DONE.md, job exit, caps, an hour's silence) in
   `<state>/keeper/EVENTS`. `lane-keeper.py ack <lane-dir> "<what you did>"` (HANDLED) or RETIRED clears them.
