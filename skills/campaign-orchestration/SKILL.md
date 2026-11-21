@@ -338,8 +338,9 @@ available; it takes its paced share and reports.
 - **Pacing line:** `min(100 − reserve, (100 − reserve) × elapsed share of the window + slack)` for Claude; Codex uses `"pacing": "ceiling"` (line = 100 − reserve), because its allowance refills unpredictably and spacing out wastes it (Stian, 1 Nov). Owner settings in
   `~/.agents/budget.json`: `budget.py reserve codex 40`, `budget.py mode claude off|low|normal|burn` (burn = use up to the
   reserve now; it ends at the next reset). Measured 1 Nov: one overnight campaign used 26% of the Codex week in nine hours.
-- **Autonomy window:** `budget.py allow [hours]` (default 16). After it, the keeper starts no coordinator and no fresh lane
-  session; running work continues. AUTONOMY-ENDING fires an hour before.
+- **No autonomy window** (Stian, 21 Nov 2026: "let's focus on max usage percentages"). New work is gated only by the
+  usage lines above; never add a time window or a renewal step. `budget.py stop` is the owner's pause switch, and
+  `budget.py allow` ends it.
 - **Enforcement points:** the keeper gates coordinator starts, fresh sessions, resumes, NEXT-COMMAND and driver restarts;
   repeating drive-loops wait while `~/.agents/budget/HOLD-<engine>` exists (`<lane>/engine` = codex | claude | none);
   `--once` jobs never wait. One machine computes and mirrors hold files to the others (`budget.mirror`).

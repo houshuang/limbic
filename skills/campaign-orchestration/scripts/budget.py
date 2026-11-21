@@ -15,8 +15,8 @@ never the reserve. Per engine, "pacing": "ceiling" drops the time term (line = c
 refills unpredictably (Codex, Stian 1 Nov 2026), spacing out wastes capacity; only the reserve is kept. Modes: off (nothing), low (half the line), normal, burn (up to cap now; ends at the
 reset that was current when it was set).
 
-Autonomy: after `allow` the keeper may start coordinators and fresh lane sessions for autonomy_hours
-(default 16); then it starts nothing new until the owner renews. Running lanes and drivers continue.
+Autonomy is on by default with no time window: only the usage lines above gate new work (Stian, 21 Nov 2026).
+`stop` is the owner's pause switch: the keeper then starts nothing new until `allow`. Running lanes continue.
 
 Policy file ~/.agents/budget.json (override with AGENTS_BUDGET). Hold files for drivers:
 ~/.agents/budget/HOLD-<engine> (written by the keeper each tick; drive-loop waits while one exists).
@@ -25,8 +25,8 @@ Policy file ~/.agents/budget.json (override with AGENTS_BUDGET). Hold files for 
     budget.py reserve codex|claude PCT
     budget.py mode codex|claude off|low|normal|burn
     budget.py pacing codex|claude ceiling|linear
-    budget.py allow [HOURS|forever]  # renew autonomy (default autonomy_hours); forever = until `stop`
-    budget.py stop                   # end autonomy now
+    budget.py stop                   # owner pause: start nothing new
+    budget.py allow [HOURS|forever]  # end a pause (default: no end)
 """
 import glob, json, math, os, sys, time
 from pathlib import Path
@@ -42,8 +42,7 @@ DEFAULT = {
     'mode_until': {},
     'pacing': {'codex': 'ceiling', 'claude': 'linear'},
     'slack': 5,
-    'autonomy_hours': 16,
-    'autonomy_until': 0,
+    'autonomy_until': -1,
     'claude_logs': [str(Path.home() / 'src/*-state/keeper/coordinator-*.log'),
                     str(Path.home() / 'src/*-state/campaign-*/*/claude*.log')],
     'stale_hours': 12,
@@ -220,15 +219,15 @@ def write_holds(results, hold_dir=None):
 
 def fmt_time(t):
     if t == math.inf:
-        return 'stopped by the owner (no end)'
+        return 'no end'
     return time.strftime('%a %d %b %H:%M', time.localtime(t)) if t else '—'
 
 
 def status_lines(P=None, t=None):
     P = P or load(); t = t or now()
     ok, until = autonomy(P, t)
-    out = [f'autonomy: {"until " + fmt_time(until) if ok else "expired " + fmt_time(until) if until else "not granted"}'
-           f' (renew: budget.py allow)']
+    out = [('autonomy: on (usage lines only)' if until == math.inf else
+            f'autonomy: until {fmt_time(until)}' if ok else 'autonomy: paused by the owner (budget.py allow resumes)')]
     for e in ENGINES:
         g, reason, info = gate(e, P, t)
         age = f', data {info["age_h"]:.1f} h old' if 'age_h' in info else ''
@@ -257,8 +256,7 @@ def main(argv):
         if len(argv) > 1 and argv[1] == 'forever':
             P['autonomy_until'] = -1
         else:
-            hours = float(argv[1].rstrip('h')) if len(argv) > 1 else float(P['autonomy_hours'])
-            P['autonomy_until'] = now() + hours * 3600
+            P['autonomy_until'] = now() + float(argv[1].rstrip('h')) * 3600 if len(argv) > 1 else -1
     elif cmd == 'stop':
         P['autonomy_until'] = 0
     else:

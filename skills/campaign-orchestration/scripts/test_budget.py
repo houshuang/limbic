@@ -126,18 +126,22 @@ class CliTest(unittest.TestCase):
             self.assertEqual((P['reserve']['codex'], P['mode']['claude'], P['autonomy_until']), (55, 'off', 0))
             self.assertEqual(run('mode', 'claude', 'everything').returncode, 2)
 
-    def test_allow_forever_until_stop(self):
+    def test_autonomy_has_no_window_and_stop_pauses(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = {**os.environ, 'AGENTS_BUDGET': f'{tmp}/b.json', 'CODEX_HOME': tmp}
             run = lambda *a: subprocess.run([sys.executable, str(HERE / 'budget.py'), *a], env=env, capture_output=True, text=True)
-            r = run('allow', 'forever')
+            r = run('status')
             self.assertEqual(r.returncode, 0)
-            self.assertIn('no end', r.stdout)
-            P = json.loads(Path(f'{tmp}/b.json').read_text())
-            self.assertEqual(budget.autonomy(P, time.time() + 10 ** 8), (True, math.inf))
+            self.assertIn('autonomy: on', r.stdout)
+            self.assertEqual(budget.autonomy({'autonomy_until': -1},
+                                             time.time() + 10 ** 8), (True, math.inf))
             run('stop')
             P = json.loads(Path(f'{tmp}/b.json').read_text())
             self.assertEqual(budget.autonomy(P), (False, 0))
+            self.assertIn('paused by the owner', run('status').stdout)
+            run('allow')
+            P = json.loads(Path(f'{tmp}/b.json').read_text())
+            self.assertEqual(budget.autonomy(P, time.time() + 10 ** 8), (True, math.inf))
 
     def test_hold_files_follow_gates(self):
         with tempfile.TemporaryDirectory() as tmp:

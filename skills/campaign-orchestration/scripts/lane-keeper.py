@@ -1086,19 +1086,19 @@ class Keeper:
                 self.event(self.k, 'BUDGET-OK' if ok else 'BUDGET-HOLD', reason,
                            key=f'budget|{e}|{"ok" if ok else "hold"}|{int(now())}', name=f'budget:{e}')
         self.autonomous, until = budget.autonomy(P)
-        holds = {**self.gates, 'autonomy': (self.autonomous, 'autonomy expired; renew with budget.py allow')}
+        holds = {**self.gates, 'autonomy': (self.autonomous, 'paused by the owner (budget.py allow resumes)')}
         if not self.dry:
             budget.write_holds(holds, hold_dir)
             self.mirror_holds(holds)
         A = self.st.setdefault('autonomy', {})
-        if self.autonomous and until - now() < 3600 and A.get('ending') != until:
+        if self.autonomous and until != float('inf') and until - now() < 3600 and A.get('ending') != until:
             A['ending'] = until
             self.event(self.k, 'AUTONOMY-ENDING', f'autonomy ends {budget.fmt_time(until)}; renew with budget.py allow',
                        key=f'autonomy|ending|{int(until)}', name='autonomy')
         if not self.autonomous and until and A.get('expired') != until:
             A['expired'] = until
-            self.event(self.k, 'AUTONOMY-EXPIRED', f'ended {budget.fmt_time(until)}: no new coordinators or lanes until '
-                       'renewed (budget.py allow); running lanes continue', key=f'autonomy|expired|{int(until)}', name='autonomy')
+            self.event(self.k, 'AUTONOMY-EXPIRED', 'paused by the owner: no new coordinators or lanes until '
+                       'budget.py allow; running lanes continue', key=f'autonomy|expired|{int(until)}', name='autonomy')
 
     def mirror_holds(self, holds):
         """Push hold files to other machines when they change (and hourly, to repair a missed push)."""

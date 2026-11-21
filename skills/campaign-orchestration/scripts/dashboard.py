@@ -917,12 +917,11 @@ class Page:
              + f' <span class="mut">{E(S.get("engine", ""))} · starts {S.get("coordinator_starts", 0)}/{S.get("max_starts", "")}</span>'
              + (' ' + pill('stuck', cls='bad') if S.get('stuck') else '')
              + (f'<div class="mut">{E(S["coordinator_next"])}</div>' if S.get('coordinator_next') else '') + (f' <span class="mut">until {E(S["lease"].split(" until ")[-1])}</span>' if S.get('lease') else '')),
-            ('Autonomy', ('<span class="ok">no end</span>' if ok and until == float('inf') else
-                          f'<span class="{"ok" if until - now() > 3600 else "warn"}">until {time.strftime("%a %H:%M", time.localtime(until))}</span>'
-                          if ok else '<span class="bad">' + ('expired' if until else 'not granted') + '</span>')
-             + (' ' + button('autonomy-renew', self.C.D['actions']['autonomy-renew'].get('label', 'Renew'), {}, 'Renew autonomy?')
-                if self.allowed('autonomy-renew') else '')),
         ]
+        if not (ok and until == float('inf')):
+            rows.append(('Autonomy', (f'<span class="warn">until {time.strftime("%a %H:%M", time.localtime(until))}</span>' if ok
+                                      else '<span class="bad">paused by the owner</span>')
+                         + (' ' + button('autonomy-renew', 'Resume', {}, 'Resume new lanes?') if self.allowed('autonomy-renew') else '')))
         for b in S.get('budget', []):
             if b.startswith('autonomy'):
                 continue
