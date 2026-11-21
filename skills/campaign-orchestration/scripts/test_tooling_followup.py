@@ -200,6 +200,7 @@ class RetirementTest(unittest.TestCase):
         with mock.patch.object(lk,'owns_process',return_value=True), mock.patch.object(self.K,'waiting_heavy',return_value=False), mock.patch.object(self.K,'run') as run:
             self.K.tend(C,d)
         self.assertFalse(self.K.st['events']);run.assert_not_called()
+        (C/'briefs').mkdir(exist_ok=True); (C/'briefs'/f'{d.name}.md').write_text('brief')
         self.K.cfg['campaigns']=[str(C)]
         with mock.patch.object(lk,'owns_process',return_value=True):self.assertEqual(self.K.running_lanes(),[d])
 

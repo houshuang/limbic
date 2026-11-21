@@ -1644,7 +1644,10 @@ retire refuses an over-long or run-together handover, so fix it and retire again
                    f'{largest_dirs(c.get("disk_watch", []))}', key=f'runaway|{key}', name='machine')
 
     def running_lanes(self):
-        return [d for _, ds in self.lanes() for d in ds if alive(d / 'pid') or any(alive(p / 'driver.pid') for p in driver_dirs(d))]
+        # Only lanes launched from a brief count toward target_lanes: integrate, pool and factory job drivers
+        # also hold driver.pid, and on 21 Nov 2026 they filled the target while one agent lane worked.
+        return [d for C, ds in self.lanes() for d in ds if (C / 'briefs' / f'{d.name}.md').exists()
+                and (alive(d / 'pid') or any(alive(p / 'driver.pid') for p in driver_dirs(d)))]
 
     def capacity_event(self):
         c = self.cfg.get('capacity') or {}

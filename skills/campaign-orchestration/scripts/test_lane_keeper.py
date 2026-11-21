@@ -941,6 +941,30 @@ class RunawayFixture:
         return [e['kind'] for e in K.st['events'].values()]
 
 
+class RunningLanesTest(RunawayFixture, unittest.TestCase):
+    """21 Nov 2026: integrate, pool and factory job drivers filled target_lanes, so IDLE-CAPACITY never fired."""
+
+    def test_only_briefed_lanes_count_toward_target(self):
+        (self.C / 'briefs').mkdir()
+        (self.C / 'briefs' / 'lane.md').write_text('# Lane lane\n')
+        (self.d / 'pid').write_text(str(os.getpid()))
+        for job in ('batch-integrate-20261121-1245', 'sprint-pool-cutoff-20261121', 'limits-bridge-20261118-1050'):
+            (self.C / job).mkdir()
+            (self.C / job / 'driver.pid').write_text(str(os.getpid()))
+        K = self.keeper()
+        with mock.patch.object(lk, 'alive', return_value=True):
+            self.assertEqual([d.name for d in K.running_lanes()], ['lane'])
+
+    def test_briefed_lane_with_driver_job_counts(self):
+        (self.C / 'briefs').mkdir()
+        (self.C / 'briefs' / 'lane.md').write_text('# Lane lane\n')
+        (self.d / 'cycle-proof').mkdir()
+        (self.d / 'cycle-proof' / 'driver.pid').write_text(str(os.getpid()))
+        K = self.keeper()
+        with mock.patch.object(lk, 'alive', side_effect=lambda f, pid=None: Path(f).name == 'driver.pid'):
+            self.assertEqual([d.name for d in K.running_lanes()], ['lane'])
+
+
 class RunawayTest(RunawayFixture, unittest.TestCase):
     """ORPHAN / STOPPED-BUT-RUNNING / STALE-PREVIEW / RESOURCE-FLOOR checks in the keeper tick."""
     def test_orphan_under_worktree_is_reported_not_reaped_by_default(self):

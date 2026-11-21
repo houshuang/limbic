@@ -181,6 +181,7 @@ class KeeperRepeatsTest(unittest.TestCase):
         with mock.patch.object(self.K,'waiting_heavy',return_value=False), mock.patch.object(self.K,'run') as run:
             self.K.tend(C,d)
         run.assert_not_called(); self.assertFalse(self.K.st['events'])
+        (C/'briefs').mkdir(exist_ok=True); (C/'briefs'/f'{d.name}.md').write_text('brief')
         self.K.cfg['campaigns']=[str(C)]; self.assertEqual(self.K.running_lanes(),[d])
         with mock.patch.object(self.K,'run'):
             self.K.launch(C,d,'fixture')
