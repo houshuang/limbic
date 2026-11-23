@@ -38,6 +38,7 @@ embedding stack even though this package never imports it.
 | **cost_log** | `CostLog`, `cost_log`, `compute_cost`, `price_for`, `cost_for`, `cached_input_price_for`, `record_outcome`, `sync_from_remote` — cross-project spend tracking with a dashboard, an outcome-bearing ledger, and a strict per-model price lookup. [`docs/cost-log.md`](../../docs/cost-log.md) |
 | **calls** | `cached_call`, `Held`, `CallMeta`, `canonical_bytes` — response-cache + replicate-agreement wrapper around a generate transport, so a repeated call costs $0. [`docs/calls.md`](../../docs/calls.md) |
 | **packet** | `make_packet`, `run_packets`, `probe`/`LowYield`, `lint_packet`, `validate_quotes`, `text_quote_anchor`, `union_passes`, `unmatched_names` — stateless batch units with budgets that refuse. [`docs/packet.md`](../../docs/packet.md) |
+| **decide** | `Question`, `decide`, `run_decisions`, `expected_shares`, `label` — closed-set decision models with per-option probabilities (Gemini Decisions, TypeSafe Jev); cached, ledgered, budgeted. [`docs/decide.md`](../../docs/decide.md) |
 | **claude_cli** | `generate`, `generate_parallel`, `Task` — `claude -p` wrapper, every call auto-logged to `cost_log` |
 | **codex_cli** | `codex_json`, `codex_research`, `strict_response_schema` — `codex exec` wrapper: locked-down structured calls, and deliberately agentic runs with web search and network egress |
 | **sandbox** | `untrusted_payload`, `isolated_scratch`, `sanitized_environment`, `call_slot` — isolation primitives for handing untrusted material to an agentic CLI |

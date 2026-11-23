@@ -66,6 +66,7 @@ enforces it, or marked as prose if nothing does. Then:
 | [`docs/calls.md`](docs/calls.md) | `cached_call`: response cache, `request=` verbatim bytes, replicate agreement and `Held`, `CallMeta`, and why a bookkeeping failure never loses a billed response |
 | [`docs/cost-log.md`](docs/cost-log.md) | the ledger — `outcome`, `cache_hit`, `packet_id`, `billing_mode` and notional dollars for subscription calls, the price functions, and `cerebellum.forensics` for the interactive spend a ledger never sees |
 | [`docs/packet.md`](docs/packet.md) | `cerebellum.packet`: the unit of work is a call, not an agent. Probes, budgets, prompt-cache rules, truncation, quote anchors |
+| [`docs/decide.md`](docs/decide.md) | `cerebellum.decide`: closed-set decision models (Gemini Decisions, TypeSafe Jev) — per-option probabilities, input-only billing, strict validation, same cache and ledger, budgets that refuse |
 | [`docs/resolve.md`](docs/resolve.md) | `hippocampus.resolve`: retrieve candidates in code so a hallucinated identifier is unrepresentable |
 | [`docs/apply.md`](docs/apply.md) | `hippocampus.apply`: the model proposes, code writes |
 | [`docs/refuse.md`](docs/refuse.md) | `hippocampus.refuse`: guards that run before the write — schema refusals in dry *and* real runs, implausible life dates, prose that contradicts its own structured fields, and a declared changed-count bound |
