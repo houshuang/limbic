@@ -146,6 +146,14 @@ class RetireTest(unittest.TestCase):
         with mock.patch.object(lk, 'now', return_value=lk.now() + self.K.WAITER_TTL + 1):
             self.assertIsNone(self.K.take_lease('quick-lane', 60))
 
+    def test_a_caller_that_asks_once_takes_no_place(self):
+        # release_ship.sh without --wait-lease exits when refused; its place would block the others for WAITER_TTL.
+        self.K.take_lease('importer', 20)
+        self.assertEqual(self.K.take_lease('release-ship', 60, queue=False)['owner'], 'importer')
+        self.assertEqual(self.K.lease_waiters(), [])
+        self.K.release_lease()
+        self.assertIsNone(self.K.take_lease('quick-lane', 60))
+
     def test_the_holder_renews_without_queueing(self):
         self.K.take_lease('importer', 20)
         self.K.take_lease('slow-lane', 60)

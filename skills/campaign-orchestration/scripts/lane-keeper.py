@@ -33,7 +33,7 @@ keeper/coordinator-<stamp>.log (stream-json); its session id is in keeper/coordi
     lane-keeper.py tick   [--config F] [--dry-run]
     lane-keeper.py watch  [--config F]          # Monitor command for an interactive coordinator
     lane-keeper.py retire [--config F] [--session ID] [--force]   # ID defaults to $CLAUDE_CODE_SESSION_ID
-    lane-keeper.py lease  [--config F] --owner NAME --minutes N [--note TEXT] | --release
+    lane-keeper.py lease  [--config F] --owner NAME --minutes N [--note TEXT] [--no-queue] | --release
     lane-keeper.py release-hold [--config F] --owners A,B --minutes N [--note TEXT] | --clear   (only these owners get the lease)
     lane-keeper.py ack    <lane-dir | host:lane-dir> [note…]
     lane-keeper.py status [--config F]
@@ -1187,7 +1187,7 @@ class Keeper:
         (self.k / 'LEASE').write_text(json.dumps(L) + '\n')
         self.log(f'LEASE {owner} for {minutes} min{": " + note if note else ""}')
 
-    WAITER_TTL = 300   # a waiter that has not asked again for this long has given up its place
+    WAITER_TTL = 150   # a waiter that has not asked again for this long has given up its place (jobs poll every 5–120 s)
 
     def release_hold(self):
         """keeper/RELEASE-HOLD names the only owners that may take the lease while a release waits for its last lanes.
@@ -1221,13 +1221,15 @@ class Keeper:
     def _save_waiters(self, waiters):
         (self.k / 'LEASE-WAITERS').write_text(json.dumps(waiters) + '\n')
 
-    def take_lease(self, owner, minutes, note=''):
+    def take_lease(self, owner, minutes, note='', queue=True):
         """The command-line route: a live lease held by someone else is refused, not overwritten. On 8 Nov 2026 a lane
         overwrote the standing importer's lease and the importer exited 73 mid-batch. keeper/tick.lock cannot guard this:
         the importer holds it while it calls this command.
         A refused owner keeps its place: a free lease goes to the owner that has waited longest, not to whoever polls
         first (23 Nov 2026: a lane polling each minute lost to quicker pollers for ninety minutes). During a release
-        hold only the named owners get a free lease; the current holder may still renew and finish."""
+        hold only the named owners get a free lease; the current holder may still renew and finish.
+        queue=False is for a caller that asks once and exits when refused: it takes no place, so it leaves no
+        absent waiter for the others to wait behind."""
         with open(self.k / 'lease.lock', 'w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             holder = self.lease()
@@ -1242,7 +1244,8 @@ class Keeper:
                 self._save_waiters([w for w in waiters if w is not mine])   # no place in line while the hold excludes it
                 return {'owner': 'release hold (' + ', '.join(hold['owners']) + ')', 'until': hold['until'], 'reason': 'hold'}
             if not mine:
-                mine = {'owner': owner, 'first': now()}; waiters.append(mine)
+                mine = {'owner': owner, 'first': now()}
+                if queue: waiters.append(mine)
             mine['last'] = now()
             if holder:
                 self._save_waiters(waiters)
@@ -1931,7 +1934,7 @@ def main():
             K.release_lease(); return
         if not opt('--owner') or not opt('--minutes'):
             sys.exit('lease needs --owner NAME --minutes N (or --release)')
-        holder = K.take_lease(opt('--owner'), float(opt('--minutes')), opt('--note', ''))
+        holder = K.take_lease(opt('--owner'), float(opt('--minutes')), opt('--note', ''), queue='--no-queue' not in args)
         if holder:
             how = {'hold': 'reserved by', 'queue': 'queued behind'}.get(holder.get('reason'), 'held by')
             print(f"lease refused: {how} {holder.get('owner')} until {time.strftime('%H:%M:%S', time.localtime(float(holder['until'])))}", file=sys.stderr)
