@@ -146,6 +146,24 @@ class RetireTest(unittest.TestCase):
         self.K.set_lease('release', 60, 'owner session')
         self.assertFalse(self.K.lease_is_executor(self.K.lease()))
 
+    def test_lease_owned_by_a_job_script_is_an_executor_lease(self):
+        # 23 Nov: a coordinator-written job leased as coord-tooling-20261123 from folder
+        # tooling-integrate-20261123; the keeper took it for a live coordinator and started none for an hour.
+        camp = Path(tempfile.mkdtemp()); self.K.cfg['campaigns'] = [str(camp)]
+        (camp / 'tooling-integrate-20261123').mkdir()
+        (camp / 'tooling-integrate-20261123' / 'run.sh').write_text('O=coord-tooling-20261123\npython3 $K lease --release --owner $O\n')
+        (camp / 'lane-x' / 'land-job').mkdir(parents=True)
+        (camp / 'lane-x' / 'land-job' / 'run.sh').write_text('lease --owner "land-x" --minutes 60\n')
+        self.K.set_lease('coord-tooling-20261123', 60)
+        self.assertTrue(self.K.lease_is_executor(self.K.lease()))
+        self.assertIsNone(self.K.coordinator_live())
+        self.K.set_lease('land-x', 60)
+        self.assertTrue(self.K.lease_is_executor(self.K.lease()))
+        self.K.set_lease('coord-tooling', 60)   # a prefix of a job owner is not that job
+        self.assertFalse(self.K.lease_is_executor(self.K.lease()))
+        self.K.set_lease('release', 60)         # «lease --release» in a script names no owner
+        self.assertFalse(self.K.lease_is_executor(self.K.lease()))
+
     def test_lane_executor_lease_locks_integration_but_not_coordination(self):
         camp = Path(self.K.cfg['campaigns'][0]) if self.K.cfg.get('campaigns') else None
         if camp is None:

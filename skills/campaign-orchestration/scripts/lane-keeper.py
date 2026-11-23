@@ -1154,8 +1154,20 @@ class Keeper:
         if not owner:
             return False
         dated = re.compile(re.escape(owner) + r'-\d{8}')
-        return any((Path(c) / owner).is_dir() or any(dated.match(d.name) and d.is_dir() for d in Path(c).iterdir())
-                   for c in self.cfg.get('campaigns', []) if Path(c).is_dir())
+        camps = [Path(c) for c in self.cfg.get('campaigns', []) if Path(c).is_dir()]
+        if any((c / owner).is_dir() or any(dated.match(d.name) and d.is_dir() for d in c.iterdir()) for c in camps):
+            return True
+        # A job folder's run.sh that leases under this owner (O=owner or --owner owner) is an executor too,
+        # whatever the folder is called; else its lease reads as a live coordinator and none starts.
+        named = re.compile(r'(?:\bO=|--owner[ =])["\']?' + re.escape(owner) + r'(?![\w-])')
+        for c in camps:
+            for script in [*c.glob('*/run.sh'), *c.glob('*/*/run.sh')]:
+                try:
+                    if named.search(script.read_text(errors='replace')):
+                        return True
+                except OSError:
+                    continue
+        return False
 
     def lease_line(self):
         lease = self.lease()
