@@ -124,6 +124,59 @@ class RetireTest(unittest.TestCase):
         self.K.maybe_start_coordinator()
         self.assertEqual(self.K.st['coordinator']['starts'], 1)
 
+    def test_a_free_lease_goes_to_the_owner_that_waited_longest(self):
+        # 23 Nov 2026: fb748-reader-link polled each minute for 90 min while quicker pollers took every free lease.
+        self.assertIsNone(self.K.take_lease('importer', 20))
+        self.assertEqual(self.K.take_lease('slow-lane', 60)['owner'], 'importer')
+        self.assertEqual(self.K.take_lease('quick-lane', 60)['owner'], 'importer')
+        self.K.release_lease()
+        refused = self.K.take_lease('quick-lane', 60)
+        self.assertEqual((refused['owner'], refused['reason']), ('slow-lane', 'queue'))
+        self.assertIsNone(self.K.lease())
+        self.assertIsNone(self.K.take_lease('slow-lane', 60))
+        self.assertEqual(self.K.take_lease('quick-lane', 60)['owner'], 'slow-lane')
+        self.K.release_lease()
+        self.assertIsNone(self.K.take_lease('quick-lane', 60))
+        self.assertEqual(self.K.lease_waiters(), [])
+
+    def test_a_waiter_that_stopped_asking_loses_its_place(self):
+        self.K.take_lease('importer', 20)
+        self.K.take_lease('gone-lane', 60)
+        self.K.release_lease()
+        with mock.patch.object(lk, 'now', return_value=lk.now() + self.K.WAITER_TTL + 1):
+            self.assertIsNone(self.K.take_lease('quick-lane', 60))
+
+    def test_the_holder_renews_without_queueing(self):
+        self.K.take_lease('importer', 20)
+        self.K.take_lease('slow-lane', 60)
+        self.assertIsNone(self.K.take_lease('importer', 20))
+        self.assertEqual(self.K.lease()['owner'], 'importer')
+
+    def test_a_release_hold_reserves_the_free_lease_for_its_owners(self):
+        # 22–23 Nov 2026: release 20 waited eight hours for one lane while the importer and ten new lanes integrated.
+        self.K.take_lease('importer', 20)
+        self.K.set_release_hold(['fb748-reader-link', 'release-ship'], 240, 'release 20')
+        self.assertIsNone(self.K.take_lease('importer', 20))            # the holder finishes its batch
+        self.K.release_lease()
+        refused = self.K.take_lease('importer', 20)
+        self.assertEqual(refused['reason'], 'hold')
+        self.assertEqual(self.K.take_lease('coord-tooling-4', 60)['reason'], 'hold')
+        self.assertIsNone(self.K.take_lease('fb748-reader-link', 60))
+        self.K.release_lease()
+        self.assertIsNone(self.K.take_lease('release-ship', 60))        # excluded owners held no place in line
+        self.K.release_lease(); self.K.clear_release_hold()
+        self.assertIsNone(self.K.take_lease('importer', 20))
+
+    def test_an_expired_or_malformed_release_hold_is_no_hold(self):
+        self.K.set_release_hold(['release-ship'], 1)
+        with mock.patch.object(lk, 'now', return_value=lk.now() + 61):
+            self.assertIsNone(self.K.release_hold())
+            self.assertIsNone(self.K.take_lease('importer', 20))
+        (self.K.k / 'RELEASE-HOLD').write_text('{"owners": "release-ship"}')
+        self.assertIsNone(self.K.release_hold())
+        with self.assertRaises(ValueError):
+            self.K.set_release_hold([], 60)
+
     def test_lease_counts_as_live_until_it_expires_or_is_released(self):
         self.assertIsNone(self.K.coordinator_live())
         self.K.set_lease('overnight-executor', 30, 'release 15')
