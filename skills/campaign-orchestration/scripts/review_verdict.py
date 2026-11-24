@@ -11,6 +11,9 @@ import sys
 _HEAD = re.compile(r'^(#+\s*)?\**\s*verdict\b', re.I)
 _STRIP = re.compile(r'^(#+\s*)?\**\s*verdict\s*[:\-—]?\s*', re.I)
 _REFUSE = ('NOT APPROVE', 'REQUEST', 'REJECT', 'CHANGES')
+# The verdict must open with the approval: «APPROVE static implementation;
+# validation remains pending» and «HOLD …; approve a new head» are refusals.
+_APPROVE = re.compile(r'^\**\s*APPROVED?\b(\s+AFTER\s+\w+\s+MUST-FIX(ES)?)?\s*(\*\*|\.|\(|$)', re.I)
 
 
 def verdict(text):
@@ -25,7 +28,7 @@ def verdict(text):
 
 def approved(v):
     u = v.upper()
-    return 'APPROVE' in u and not any(k in u for k in _REFUSE)
+    return bool(_APPROVE.match(v.strip())) and not any(k in u for k in _REFUSE)
 
 
 def main(argv):
