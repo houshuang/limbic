@@ -166,6 +166,16 @@ class ContractsTest(unittest.TestCase):
         self.assertNotIn('setopt: command not found',result.stderr)
 
 
+    def test_audit_new_driver_without_log_is_not_quiet(self):
+        # 25 Nov 2026: a job started seconds ago, with no driver.log yet, was reported quiet for 1795587354 s
+        subprocess.run(['git','init','-b','main',str(self.root)],capture_output=True,check=True)
+        job=self.lane/'job'; job.mkdir()
+        sleeper=subprocess.Popen(['sleep','30']); self.addCleanup(sleeper.kill)
+        time.sleep(1.1); (job/'driver.pid').write_text(f'{sleeper.pid}\n')
+        result=subprocess.run(['zsh',str(SCRIPTS/'lane-audit.sh'),str(self.root),str(self.lane)],capture_output=True,text=True)
+        self.assertNotIn('DRIVER-QUIET',result.stdout)
+
+
 class KeeperRepeatsTest(unittest.TestCase):
     setUp = fixtures.RetireTest.setUp
     lane = fixtures.FrictionTest.lane

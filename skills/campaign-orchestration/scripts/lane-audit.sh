@@ -3,7 +3,7 @@
 # Prints one line per lane that needs the coordinator; prints nothing when all is well.
 # With --loop it repeats and prints only changes, so it can run as a Monitor command.
 #   DRIVER-DEAD    driver.pid not running, no DONE.md (includes DRIVER-FAILED.md when present)
-#   DRIVER-QUIET   driver running but driver.log/PROGRESS.md untouched for 20 min
+#   DRIVER-QUIET   driver running but driver.log/PROGRESS.md (or driver.pid, before the first log line) untouched for 20 min
 #   SESSION-ENDED  worker session gone, no driver, no DONE.md
 #   ORPHAN-BRANCH  worktree branch has commits not on main, last commit > 6 h ago, no READY/DONE
 #   UNWATCHED      live lane that no running watch.sh names, while no lane-keeper heartbeat is fresh
@@ -32,7 +32,7 @@ audit() {
       (( closed )) && ! alive $d/pid && ! alive $d/driver.pid && continue
       if [[ -f $d/driver.pid ]]; then
         if alive $d/driver.pid; then
-          (( $(age $d/driver.log $d/PROGRESS.md) > 1200 )) && echo "DRIVER-QUIET $l $(age $d/driver.log $d/PROGRESS.md)s"
+          (( $(age $d/driver.log $d/PROGRESS.md $d/driver.pid) > 1200 )) && echo "DRIVER-QUIET $l $(age $d/driver.log $d/PROGRESS.md $d/driver.pid)s"
         elif ! alive $d/pid; then
           echo "DRIVER-DEAD $l$([[ -f $d/DRIVER-FAILED.md ]] && echo ' (DRIVER-FAILED.md)'):$(tail -1 $d/driver.log 2>/dev/null | cut -c1-120)"
           continue
