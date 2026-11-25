@@ -1128,6 +1128,23 @@ class RunawayTest(RunawayFixture, unittest.TestCase):
         K = self.keeper(reap_orphans=True); self.scan(K)
         self.assertEqual(self.killed, [[900]])
 
+    def test_waiter_named_in_any_pid_file_is_not_reaped(self):
+        # 24 Nov 00:14 (and 21 Nov 19:08): a relaunched waiter written to driver2.pid was reaped as an ORPHAN
+        (self.d / 'driver.pid').write_text('1')
+        (self.d / 'driver2.pid').write_text('610')
+        self.proc(610, 'bash run2.sh'); self.cwd[610] = str(self.d)
+        self.proc(611, 'sleep 60', ppid=610)
+        K = self.keeper(reap_orphans=True); self.scan(K)
+        self.assertEqual(self.killed, [])
+
+    def test_pid_file_holding_one_does_not_protect_orphans(self):
+        self.proc(1, '/sbin/launchd', ppid=0)  # a real ps table always has init
+        (self.d / 'driver.pid').write_text('1')
+        (self.d / 'job').mkdir(); (self.d / 'job' / 'waiter.pid').write_text('1\n')
+        self.proc(620, f'python3 {self.wt}/stale.py'); self.cwd[620] = str(self.wt)
+        K = self.keeper(reap_orphans=True); self.scan(K)
+        self.assertEqual(self.killed, [[620]])
+
     def test_keeper_never_reaps_its_own_tree(self):
         self.proc(os.getpid(), f'python3 {self.wt}/lane-keeper.py tick')
         K = self.keeper(reap_orphans=True); self.scan(K)

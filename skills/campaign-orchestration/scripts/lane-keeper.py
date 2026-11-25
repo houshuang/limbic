@@ -1589,8 +1589,10 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         for _, d in lanes:
             # Unverified legacy PID markers may protect a process, never authorize a kill.
             folders = [d] + [p for p in d.iterdir() if p.is_dir() and not p.is_symlink()]
-            tracked += [d / 'pid', *(p / 'driver.pid' for p in folders)]
-        tracked_pids = [int(t) for t in map(read_text, tracked) if t.isdigit()]
+            # Any *.pid (driver2.pid of a relaunched waiter, 21 and 24 Nov) protects; only pid/driver.pid drive lane logic.
+            tracked += [d / 'pid', *(f for p in folders for f in sorted(p.glob('*.pid')))]
+        # A pid file holding 1 (init) would make every orphan a descendant of a tracked pid.
+        tracked_pids = [int(t) for t in map(read_text, tracked) if t.isdigit() and int(t) != 1]
         # Detached release wrappers can legitimately have ppid 1. Protect the
         # holder's ancestors and descendants, including the heavy-slot wrapper.
         hold = read_text(self.state_dir / 'RELEASE-CYCLE-RUNNING')
