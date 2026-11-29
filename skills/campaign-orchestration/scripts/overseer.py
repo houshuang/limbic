@@ -41,6 +41,95 @@ def budget_ok():
     return line.startswith('claude: OK'), line
 
 
+def coordinator_active(cfg):
+    """Return a short reason if a keeper coordinator or unexpired lease is active, else None."""
+    state_dir = cfg.get('state')
+    if not state_dir:
+        return None
+    keeper = Path(state_dir) / 'keeper'
+    pid_file = keeper / 'coordinator.pid'
+    if pid_file.is_file():
+        try:
+            pid = int(pid_file.read_text().strip())
+            os.kill(pid, 0)
+            return f'coordinator pid {pid} active'
+        except (OSError, ValueError):
+            pass
+    lease_file = keeper / 'LEASE'
+    if lease_file.is_file():
+        try:
+            row = json.loads(lease_file.read_text())
+            if float(row.get('until', 0)) > time.time():
+                return f'lease held by {row.get("owner", "?")}'
+        except (OSError, ValueError, TypeError):
+            pass
+    return None
+
+
+def detect_anomalies(cfg, o):
+    """Zero-token checks that justify an early overseer run inside quiet_interval_minutes."""
+    anomalies = []
+    now = time.time()
+    repo = Path(cfg.get('repo', '.'))
+    # 1. Red main-check.json
+    mc = repo / 'state' / 'main-check.json'
+    if mc.is_file():
+        try:
+            data = json.loads(mc.read_text())
+            if data.get('status') == 'red':
+                anomalies.append(f'main-check RED ({data.get("blocking_items", "?")} blocking items on {str(data.get("head", ""))[:9]})')
+        except (OSError, ValueError):
+            pass
+    # 2. Unused APPROVE review older than 30 min, or unacked DRIVER-FAILED.md
+    for cpath in cfg.get('campaigns', []):
+        cdir = Path(cpath)
+        if not cdir.is_dir():
+            continue
+        for lane in sorted(cdir.iterdir()):
+            if not lane.is_dir() or (lane / 'RETIRED').exists():
+                continue
+            handled_m = (lane / 'HANDLED').stat().st_mtime if (lane / 'HANDLED').exists() else 0
+            rev = lane / 'REVIEW.md'
+            if rev.is_file():
+                try:
+                    rm = rev.stat().st_mtime
+                    if rm > handled_m and now - rm > 1800 and 'APPROVE' in rev.read_text(errors='replace')[:1200]:
+                        anomalies.append(f'unused REVIEW APPROVE in {lane.name} ({int((now - rm) / 60)}m old)')
+                except OSError:
+                    pass
+            df = lane / 'DRIVER-FAILED.md'
+            if df.is_file():
+                try:
+                    if df.stat().st_mtime > handled_m:
+                        anomalies.append(f'unacked DRIVER-FAILED in {lane.name}')
+                except OSError:
+                    pass
+    # 3. Stale actionable keeper events (>45 min old)
+    state_dir = cfg.get('state')
+    if state_dir:
+        kstate = Path(state_dir) / 'keeper' / 'state.json'
+        if kstate.is_file():
+            try:
+                st = json.loads(kstate.read_text())
+                info = set((cfg.get('coordinator') or {}).get('info_kinds', ()))
+                for ev in (st.get('events') or {}).values():
+                    if ev.get('kind') not in info and now - float(ev.get('t', now)) > 2700:
+                        anomalies.append(f'stale event {ev.get("kind")} {ev.get("name", "")} ({int((now - float(ev.get("t", now))) / 60)}m)')
+            except (OSError, ValueError, TypeError):
+                pass
+    # 4. Low free disk below disk_floor_gb
+    floor = cfg.get('disk_floor_gb')
+    if floor:
+        try:
+            import shutil
+            free_gb = shutil.disk_usage(str(repo if repo.exists() else '/')).free / (1024 ** 3)
+            if free_gb < float(floor):
+                anomalies.append(f'free disk {free_gb:.1f} GiB < floor {floor} GiB')
+        except OSError:
+            pass
+    return anomalies
+
+
 def run(config):
     cfg, o = load(config)
     state = Path(o['state']); state.mkdir(parents=True, exist_ok=True)
@@ -49,6 +138,26 @@ def run(config):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         print('overseer: previous run still active'); return 0
+    if o.get('skip_if_coordinator_live'):
+        active = coordinator_active(cfg)
+        if active:
+            print(f'overseer: skipped ({active})'); return 0
+    anomalies = []
+    quiet_min = o.get('quiet_interval_minutes')
+    if quiet_min:
+        last_file = state / 'last.json'
+        last_ok = False
+        age_min = 1e9
+        if last_file.is_file():
+            try:
+                last_data = json.loads(last_file.read_text())
+                last_ok = (last_data.get('exit') == 0)
+                age_min = (time.time() - float(last_data.get('t', 0))) / 60.0
+            except (OSError, ValueError, TypeError):
+                pass
+        anomalies = detect_anomalies(cfg, o)
+        if last_ok and age_min < float(quiet_min) and not anomalies:
+            print(f'overseer: quiet ({age_min:.0f}m < {quiet_min}m, 0 anomalies)'); return 0
     ok, line = budget_ok()
     stamp = time.strftime('%Y%m%d-%H%M')
     if not ok:
@@ -56,6 +165,8 @@ def run(config):
             f.write(f'\n## {time.strftime("%Y-%m-%d %H:%M")} · overseer skipped: {line}\n')
         return 0
     prompt = Path(o['prompt']).read_text().replace('{REPORT}', o['report']).replace('{NOW}', time.strftime('%Y-%m-%d %H:%M %Z'))
+    if anomalies:
+        prompt = 'Deterministic anomalies detected before this run:\n' + '\n'.join(f'- {a}' for a in anomalies) + '\n\n' + prompt
     log = state / f'run-{stamp}.log'
     env = {k: v for k, v in os.environ.items() if k not in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY')}
     cmd = ['claude', '-p', prompt, '--model', o.get('model', 'opus'), '--permission-mode', 'bypassPermissions',
@@ -75,15 +186,17 @@ def run(config):
 
 
 REVIEW_PROMPT = """A code review was requested in {request}. It is {now}. Read the request, the previous review {review} \
-if it exists, and the diff the request names. Review read-only: correctness bugs, data loss, wrong terminal states, \
-rows that become unclaimable, double processing, bypassed holds, rate-limit and memory safety. Check that every earlier \
-must-fix the request claims to fix is fixed with a test that fails on the old code. Run only the focused tests for \
-the changed files and /usr/bin/python3 -m py_compile on changed Python files; never run whole-graph, native or full \
-suites (they hold the shared disk for many minutes), and stop any single command after 5 minutes. Do not flag style, cosmetics, hypothetical future mutation or \
-speculative performance. Be decisive: this review gates production. Do not edit code or commit. If {review} exists, \
-copy it to {backup} first. Then write {review}: a title naming the reviewed commit, one paragraph on what you ran, \
-`## Verdict` with exactly APPROVE, APPROVE after N must-fix, or REJECT, then `## Findings`, numbered, each marked \
-«must fix» or «should fix» with file:line and the concrete fix. Under 900 words."""
+if it exists, and the diff the request names. Review read-only for BLOCKING defects only: correctness bugs, data loss, \
+wrong terminal states, rows that become unclaimable, double processing, bypassed holds, broken invariants, rate-limit \
+and memory safety. Check that every earlier must-fix the request claims to fix is fixed with a test that fails on the \
+old code. Run only the focused tests for the changed files and /usr/bin/python3 -m py_compile on changed Python files; \
+never run whole-graph, native or full suites (they hold the shared disk for many minutes), and stop any single command \
+after 5 minutes. Do NOT list should-fix items, nice-to-have follow-ups, style nits, cosmetics, hypothetical future \
+mutation or speculative performance — non-blocking suggestions spawn unnecessary micro-lanes. Be decisive: this review \
+gates production. Do not edit code or commit. If {review} exists, copy it to {backup} first. Then write {review}: a \
+title naming the reviewed commit, one paragraph on what you ran, `## Verdict` with exactly APPROVE, APPROVE after N \
+must-fix, or REJECT, then `## Findings` listing ONLY numbered «must fix» items with file:line and the concrete fix (or \
+«None.» when APPROVE). Under 700 words."""
 
 
 def review_due(item, seen, now):

@@ -1746,14 +1746,32 @@ retire refuses an over-long or run-together handover, so fix it and retire again
                 C['held'] = now()
                 self.event(q.parent, 'CAPACITY-HELD', f'{running} of {target} lanes running, {len(open_items)} open queue '
                            f'items, but every engine is held by budget: ' + '; '.join(held.values()),
-                           key=f'capacity-held|{int(now())}', name='queue')
+                           key='capacity-held|budget', name='queue')
             return
         C.pop('held', None)
+        # Check host disk/memory room before waking a coordinator for IDLE-CAPACITY (29 Nov 2026:
+        # 46 Opus coordinators spawned in 10 h while disk sat below the floor, 56% pure ack no-ops).
+        limits_file = c.get('limits_file')
+        if limits_file and Path(limits_file).is_file():
+            try:
+                import limits as host_limits
+                has_room, why = host_limits.room(tier=c.get('limits_tier', 'lane'), path=limits_file)
+            except Exception as exc:
+                has_room, why = False, f'limits check error: {exc}'
+            if not has_room:
+                if not C.get('limits_held'):
+                    C['limits_held'] = now()
+                    self.event(q.parent, 'CAPACITY-HELD', f'{running} of {target} lanes running, {len(open_items)} open queue '
+                               f'items, held by host limits: {why}',
+                               key='capacity-held|limits', name='queue')
+                return
+        C.pop('limits_held', None)
         if now() - C.get('last', 0) < c.get('every_minutes', 60) * 60:
             return
         C['last'] = now()
+        # Stable key so COORDINATOR-STUCK deduplication applies instead of spawning every tick.
         self.event(q.parent, 'IDLE-CAPACITY', f'{running} of {target} lanes running; {len(open_items)} open queue items in '
-                   f'{q}: launch the next ones (mark «- [~] … → lane»), within the budget', key=f'capacity|{int(now())}',
+                   f'{q}: launch the next ones (mark «- [~] … → lane»), within the budget', key='capacity|queue',
                    name='queue')
 
     def disk_hooks(self):

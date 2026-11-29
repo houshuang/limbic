@@ -49,6 +49,7 @@ trap 'stop_child; owner && echo term > "$S/DRIVER-EXIT"; exit 143' TERM INT HUP
 trap 'stop_child' EXIT
 finish() { owner && echo "$1" > "$S/DRIVER-EXIT"; exit "$1"; }
 failures=0
+limit_hits=0
 while true; do
   owner || exit 65
   [[ -e $S/DONE.md && ! -e $S/STOP ]] && { python3 "$scripts/deliverables.py" check "$S" || finish $?; }
@@ -62,8 +63,12 @@ while true; do
     fi
   fi
   began=$SECONDS
+  # Non-idempotent --once jobs (release cycles, integrations, main-checks) and folders with
+  # no-restart-on-wake must pause across sleep rather than SIGTERM-looping on wake (27–29 Nov 2026).
+  wake_flag=()
+  if (( once )) || [[ -e $S/no-restart-on-wake ]]; then wake_flag=(--no-restart-on-wake); fi
   # In the background, so a TERM to drive-loop runs its trap at once instead of after the attempt.
-  python3 "$scripts/failure_report.py" attempt "$S" -- "$SLEEPSAFE" --name "$name" --limit "$limit" -- "$@" &
+  python3 "$scripts/failure_report.py" attempt "$S" -- "$SLEEPSAFE" ${wake_flag[@]+"${wake_flag[@]}"} --name "$name" --limit "$limit" -- "$@" &
   child=$!
   ( while kill -0 "$child" 2>/dev/null; do
       if [[ -e $S/STOP && ! -e $S/PAUSED ]]; then
@@ -82,9 +87,24 @@ while true; do
     python3 "$scripts/deliverables.py" check "$S" --allow-continuation || finish $?
   fi
   (( code == 0 )) && { echo "$(date -u +%FT%TZ) drive-loop: driver finished"; finish 0; }
-  if (( code == 124 || code == 125 )); then failures=0
-  elif (( ! once && (code == 241 || code == 143) && SECONDS - began >= ${DRIVE_LOOP_MIN_RUN:-60} )); then echo "$(date -u +%FT%TZ) drive-loop: driver terminated (restart, not a failure)"
-  else failures=$((failures + 1)); fi
+  if (( code == 124 || code == 125 )); then
+    failures=0
+    if (( once && code == 124 )); then
+      limit_hits=$((limit_hits + 1))
+      if (( limit_hits >= ${DRIVE_LOOP_ONCE_LIMIT_RETRIES:-2} )); then
+        echo "$(date -u +%FT%TZ) drive-loop: --once hit time limit $limit_hits times; stopping"
+        owner || exit 65
+        python3 "$scripts/failure_report.py" promote "$S" || finish $?
+        finish $code
+      fi
+    fi
+  elif (( ! once && (code == 241 || code == 143) && SECONDS - began >= ${DRIVE_LOOP_MIN_RUN:-60} )); then
+    limit_hits=0
+    echo "$(date -u +%FT%TZ) drive-loop: driver terminated (restart, not a failure)"
+  else
+    limit_hits=0
+    failures=$((failures + 1))
+  fi
   if (( code == 77 || failures >= 3 || (once && failures >= 1) )); then
     owner || exit 65
     python3 "$scripts/failure_report.py" promote "$S" || finish $?

@@ -53,6 +53,38 @@ def main_log(K, hours=12):
     return [l for l in out.splitlines() if l]
 
 
+def health_notes(K):
+    """Zero-token health summary: main-check status and unused APPROVE reviews older than 30 min."""
+    import json
+    lk = _lk(K)
+    notes = []
+    mc = Path(K.repo) / 'state' / 'main-check.json'
+    if mc.is_file():
+        try:
+            data = json.loads(mc.read_text())
+            notes.append(f'main-check: {data.get("status", "?")} on {str(data.get("head", ""))[:9]} ({data.get("blocking_items", 0)} blocking)')
+        except (OSError, ValueError):
+            pass
+    now = lk.now()
+    for cpath in K.cfg.get('campaigns', []):
+        cdir = Path(cpath)
+        if not cdir.is_dir():
+            continue
+        for d in sorted(cdir.iterdir()):
+            if not d.is_dir() or (d / 'RETIRED').exists():
+                continue
+            rev = d / 'REVIEW.md'
+            if rev.is_file():
+                rm = lk.mtime(rev)
+                if rm > K.acked(d) and now - rm > 1800:
+                    try:
+                        if 'APPROVE' in rev.read_text(errors='replace')[:1200]:
+                            notes.append(f'unused APPROVE: {d.name} ({int((now - rm) / 60)}m)')
+                    except OSError:
+                        pass
+    return notes
+
+
 def collect(K):
     lk = _lk(K)
     info = set(K.cfg.get('coordinator', {}).get('info_kinds', lk.INFO_KINDS))
@@ -66,6 +98,7 @@ def collect(K):
         'swap_gb': lk.swap_used_gb(),
         'coordinator': K.coordinator_live() or 'none live',
         'lease': f'{L["owner"]} until {lk.stamp(L["until"])}' if L else '',
+        'health': health_notes(K),
         'decisions': [e for e in events if e.get('kind') not in info],
         'info': [e for e in events if e.get('kind') in info],
         'lanes': lanes(K),
@@ -78,7 +111,10 @@ def text(S):
     out = [f'# Keeper status {S["time"]}', '']
     out += S['budget']
     out += [f'disk free {S["disk_gb"]:.0f} GB; swap {S["swap_gb"]:.1f} GB; coordinator: {S["coordinator"]}'
-            + (f'; lease {S["lease"]}' if S['lease'] else ''), '']
+            + (f'; lease {S["lease"]}' if S['lease'] else '')]
+    if S.get('health'):
+        out += ['health: ' + ' · '.join(S['health'])]
+    out += ['']
     out.append(f'## Waiting on a decision ({len(S["decisions"])})')
     out += [f'- {e["kind"]} {e.get("name", "")}: {e["detail"]}' for e in S['decisions'][-20:]] or ['- nothing']
     run = [r for r in S['lanes'] if r['state'].startswith('running')]
@@ -110,6 +146,9 @@ def page(S, live=''):
                     for b in S['budget'])
     cards += (f'<div class="card">disk {S["disk_gb"]:.0f} GB free · swap {S["swap_gb"]:.1f} GB<br>'
               f'<span class="mut">coordinator: {e(S["coordinator"])}{" · lease " + e(S["lease"]) if S["lease"] else ""}</span></div>')
+    if S.get('health'):
+        cls = 'hold' if any('red' in h.lower() or 'unused' in h.lower() for h in S['health']) else 'ok'
+        cards += f'<div class="card {cls}">' + '<br>'.join(e(h) for h in S['health']) + '</div>'
     dec = ''.join(f'<tr><td>{e(x["kind"])}</td><td>{e(x.get("name", ""))}</td><td>{e(x["detail"])}</td></tr>'
                   for x in S['decisions'][-30:]) or '<tr><td colspan=3 class="mut">nothing</td></tr>'
     def q(m): return f'{m:.0f} min' if m < 120 else f'{m / 60:.1f} h'
