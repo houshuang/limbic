@@ -1754,6 +1754,8 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         gates = getattr(self, 'gates', {})
         held = {e: gates[e][1] for e in budget.ENGINES if e in gates and not gates[e][0]} if self.budget_on() else {}
         if held and len(held) == len(budget.ENGINES):
+            C.pop('limits_held', None)
+            self.st['events'].pop('capacity-held|limits', None)
             if not C.get('held'):   # one line when capacity becomes held, none per tick
                 C['held'] = now()
                 self.event(q.parent, 'CAPACITY-HELD', f'{running} of {target} lanes running, {len(open_items)} open queue '

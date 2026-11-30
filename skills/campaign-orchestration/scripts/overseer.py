@@ -144,13 +144,14 @@ def detect_anomalies(cfg, o):
     now = time.time()
     repo = Path(cfg.get('repo', '.'))
     max_review_age = float((o or {}).get('review_max_age_hours', 48)) * 3600
-    # 1. Red main-check.json
+    # 1. Red main-check.json (key on carried_from_full when present so repeated fast checks dedupe cleanly)
     mc = repo / 'state' / 'main-check.json'
     if mc.is_file():
         try:
             data = json.loads(mc.read_text())
             if data.get('status') == 'red':
-                anomalies.append(f'main-check RED ({data.get("blocking_items", "?")} blocking items on {str(data.get("head", ""))[:9]})')
+                ref_head = str(data.get('carried_from_full') or data.get('head', ''))[:9]
+                anomalies.append(f'main-check RED ({data.get("blocking_items", "?")} blocking items on {ref_head})')
         except (OSError, ValueError):
             pass
     # 2. Unused APPROVE review (30m..review_max_age_hours) or unacked DRIVER-FAILED.md across campaigns + review_globs
