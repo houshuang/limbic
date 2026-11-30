@@ -2100,7 +2100,7 @@ def main():
         if holder:
             how = {'hold': 'reserved by', 'queue': 'queued behind'}.get(holder.get('reason'), 'held by')
             print(f"lease refused: {how} {holder.get('owner')} until {time.strftime('%H:%M:%S', time.localtime(float(holder['until'])))}", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(3)   # busy, queued or reserved: release_ship.sh and job loops wait on 3
     elif mode == 'release-hold':
         opt = lambda f, d=None: args[args.index(f) + 1] if f in args else d
         if '--clear' in args:

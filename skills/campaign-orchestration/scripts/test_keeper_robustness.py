@@ -281,19 +281,19 @@ class LeaseExitTest(unittest.TestCase):
                 self.assertEqual((self.K.k / 'LEASE').read_text(), before)
                 self.assertEqual(self.K.lease_waiters(), [])
 
-    def test_release_hold_and_queue_refusals_exit_one(self):
+    def test_release_hold_and_queue_refusals_exit_three(self):
         self.K.set_release_hold(['release'], 10)
-        self.assertEqual(self.cli('--owner', 'worker', '--minutes', '10').returncode, 1)
+        self.assertEqual(self.cli('--owner', 'worker', '--minutes', '10').returncode, 3)
         self.K.clear_release_hold()
         self.K.set_lease('holder', 10)
-        self.assertEqual(self.cli('--owner', 'first', '--minutes', '10').returncode, 1)
+        self.assertEqual(self.cli('--owner', 'first', '--minutes', '10').returncode, 3)
         self.K.release_lease()
-        self.assertEqual(self.cli('--owner', 'second', '--minutes', '10').returncode, 1)
+        self.assertEqual(self.cli('--owner', 'second', '--minutes', '10').returncode, 3)
 
-    def test_busy_exits_one_and_release_allows_success(self):
+    def test_busy_exits_three_and_release_allows_success(self):
         self.K.set_lease('holder', 60)
         r = self.cli('--owner', 'worker', '--minutes', '10')
-        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.returncode, 3, r.stderr)
         self.assertIn('holder', r.stderr)
         self.assertEqual(self.cli('--release', '--owner', 'holder').returncode, 0)
         self.assertEqual(self.cli('--owner', 'worker', '--minutes', '10').returncode, 0)
