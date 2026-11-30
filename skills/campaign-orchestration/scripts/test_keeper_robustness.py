@@ -169,5 +169,135 @@ class ReleasedUnintegratedTest(unittest.TestCase):
         self.assertFalse(self.K.st['events'])
 
 
+class CoordinatorHoldTest(unittest.TestCase):
+    setUp = base.RetireTest.setUp
+
+    def campaign(self):
+        C = self.tmp / 'campaign'; C.mkdir()
+        self.K.cfg['campaigns'] = [str(C)]
+        d = C / 'waiting'; d.mkdir()
+        (d / 'driver.pid').write_text('99999999')
+        return C, d
+
+    def start(self):
+        # Dry mode records an admitted start but never launches a model.
+        self.K.dry = True
+        with mock.patch.object(self.K, 'coordinator_live', return_value=None):
+            self.K.maybe_start_coordinator()
+        return self.K.st['coordinator'].get('starts', 0)
+
+    def test_integration_events_stay_pending_until_executor_lease_released(self):
+        C, d = self.campaign()
+        self.K.set_lease(d.name, 60)
+        for kind in ('READY', 'DONE', 'RELEASED-UNINTEGRATED'):
+            self.K.event(d, kind, 'ready for integration')
+        events = dict(self.K.st['events'])
+        lines = (self.K.k / 'EVENTS').read_text()
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.K.st['events'], events)
+        self.assertEqual((self.K.k / 'EVENTS').read_text(), lines)
+        self.K.release_lease()
+        self.assertEqual(self.start(), 1)
+
+    def test_independent_failure_starts_even_with_executor_lease(self):
+        C, d = self.campaign()
+        self.K.set_lease(d.name, 60)
+        self.K.event(d, 'READY', 'ready')
+        self.K.event(d, 'DRIVER-FAILED', 'reader needs repair')
+        self.assertEqual(self.start(), 1)
+
+    def test_expired_executor_lease_does_not_hold_start(self):
+        C, d = self.campaign()
+        (self.K.k / 'LEASE').write_text(json.dumps({'owner': d.name, 'until': self.t - 1}))
+        self.K.event(d, 'READY', 'ready')
+        self.assertEqual(self.start(), 1)
+
+    def test_only_gate_waits_hold_idle_events_until_work_is_available(self):
+        C, d = self.campaign()
+        q = self.tmp / 'QUEUE.md'
+        q.write_text('- [ ] **Tooling after housekeeping lands:** repair keeper\n')
+        self.K.cfg['capacity'] = {'queue': str(q)}
+        (d / 'HANDOFF.md').write_text('Blocked on housekeeping; waits on its gate before continuing.')
+        self.K.event(d, 'HANDOFF-IDLE', 'continuation required')
+        self.K.event(q.parent, 'IDLE-CAPACITY', 'one open queue item')
+        lines = (self.K.k / 'EVENTS').read_text()
+        self.assertEqual(self.start(), 0)
+        self.assertEqual((self.K.k / 'EVENTS').read_text(), lines)
+        q.write_text('- [ ] Ready to repair keeper\n')
+        self.assertEqual(self.start(), 1)
+
+    def test_integration_and_gate_idle_holds_compose_without_clearing_events(self):
+        C, d = self.campaign()
+        q = self.tmp / 'QUEUE.md'; q.write_text('- [ ] After the gate: tooling\n')
+        self.K.cfg['capacity'] = {'queue': str(q)}
+        (d / 'HANDOFF.md').write_text('waits on the gate')
+        self.K.set_lease(d.name, 60)
+        self.K.event(d, 'READY', 'checkpoint awaiting integration')
+        self.K.event(d, 'HANDOFF-IDLE', 'wait for gate')
+        self.K.event(q.parent, 'IDLE-CAPACITY', 'one open item')
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(len(self.K.st['events']), 3)
+        self.K.release_lease()
+        self.assertEqual(self.start(), 1)
+
+    def test_unchanged_waiting_queue_releases_when_lane_handoff_changes(self):
+        C, d = self.campaign()
+        q = self.tmp / 'QUEUE.md'; q.write_text('- [ ] After the gate: tooling\n')
+        self.K.cfg['capacity'] = {'queue': str(q)}
+        (d / 'HANDOFF.md').write_text('waits on the gate')
+        self.K.event(d, 'HANDOFF-IDLE', 'waiting')
+        self.assertEqual(self.start(), 0)
+        (d / 'HANDOFF.md').write_text('Gate passed; continue the implementation.')
+        self.assertEqual(self.start(), 1)
+
+    def test_gate_wait_does_not_hide_a_failure(self):
+        C, d = self.campaign()
+        q = self.tmp / 'QUEUE.md'; q.write_text('- [ ] After the gate: tooling\n')
+        self.K.cfg['capacity'] = {'queue': str(q)}
+        (d / 'HANDOFF.md').write_text('waits on the gate')
+        self.K.event(d, 'HANDOFF-IDLE', 'waiting')
+        self.K.event(d, 'JOB-FAILED', 'unexpected exit')
+        self.assertEqual(self.start(), 1)
+
+
+class LeaseExitTest(unittest.TestCase):
+    setUp = base.RetireTest.setUp
+
+    def cli(self, *args):
+        return subprocess.run([base.sys.executable, lk.__file__, 'lease', '--config', str(self.K.cfg_path), *args],
+                              capture_output=True, text=True, timeout=10)
+
+    def test_invalid_arguments_exit_two_without_changing_busy_lease_or_waiters(self):
+        self.K.set_lease('holder', 60)
+        before = (self.K.k / 'LEASE').read_text()
+        for args in ((), ('--owner',), ('--owner', 'x', '--minutes'),
+                     ('--owner', 'x', '--minutes', 'bad'), ('--owner', 'x', '--minutes', 'nan'),
+                     ('--owner', 'x', '--minutes', 'inf'), ('--owner', 'x', '--minutes', '0'),
+                     ('--owner', 'x', '--minutes', '61'), ('--wat',)):
+            with self.subTest(args=args):
+                r = self.cli(*args)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertNotIn('Traceback', r.stderr)
+                self.assertEqual((self.K.k / 'LEASE').read_text(), before)
+                self.assertEqual(self.K.lease_waiters(), [])
+
+    def test_release_hold_and_queue_refusals_exit_one(self):
+        self.K.set_release_hold(['release'], 10)
+        self.assertEqual(self.cli('--owner', 'worker', '--minutes', '10').returncode, 1)
+        self.K.clear_release_hold()
+        self.K.set_lease('holder', 10)
+        self.assertEqual(self.cli('--owner', 'first', '--minutes', '10').returncode, 1)
+        self.K.release_lease()
+        self.assertEqual(self.cli('--owner', 'second', '--minutes', '10').returncode, 1)
+
+    def test_busy_exits_one_and_release_allows_success(self):
+        self.K.set_lease('holder', 60)
+        r = self.cli('--owner', 'worker', '--minutes', '10')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('holder', r.stderr)
+        self.assertEqual(self.cli('--release', '--owner', 'holder').returncode, 0)
+        self.assertEqual(self.cli('--owner', 'worker', '--minutes', '10').returncode, 0)
+
+
 if __name__ == '__main__':
     unittest.main()

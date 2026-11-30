@@ -1061,6 +1061,48 @@ class RunawayTest(RunawayFixture, unittest.TestCase):
         K = self.keeper(reap_orphans=True); self.scan(K)
         self.assertEqual(self.killed, [[500, 501]])
 
+    def test_detached_validation_spared_by_live_session_in_same_worktree(self):
+        # Its argv already contains the worktree; cwd still needs looking up.
+        self.proc(500, f'python3 {self.wt}/validate.py')
+        self.proc(501, 'python child.py', ppid=500)
+        self.proc(600, 'codex', ppid=7)
+        self.cwd.update({500: str(self.wt / 'tests'), 600: str(self.wt)})
+        K = self.keeper(reap_orphans=True); self.scan(K)
+        self.assertNotIn('ORPHAN', self.kinds(K))
+        self.assertEqual(self.killed, [])
+        self.table.pop(600)
+        self.scan(K)
+        self.assertEqual(self.killed, [[500, 501]])
+
+    def test_recent_lane_write_protects_registry_named_worktree(self):
+        (self.d / 'driver.pid').write_text('99999999')
+        registry = self.tmp / 'registry'; registry.mkdir()
+        (registry / (self.d.name + '.json')).write_text(json.dumps({'path': str(self.wt)}))
+        self.proc(500, 'python validate.py'); self.cwd[500] = str(self.wt)
+        K = self.keeper(reap_orphans=True)
+        with mock.patch.dict(os.environ, {'LANE_REGISTRY_DIR': str(registry)}):
+            self.scan(K)
+        self.assertEqual(self.killed, [])
+
+    def test_recent_lane_write_protects_only_its_worktree_for_thirty_minutes(self):
+        tree = self.wt.parent / self.d.name; tree.mkdir()
+        (self.d / 'driver.pid').write_text('99999999')
+        log = self.d / 'validation.log'; log.write_text('validation still running')
+        self.proc(500, 'python validate.py')
+        self.proc(600, 'python stale.py')
+        self.cwd.update({500: str(tree), 600: str(self.wt)})
+        K = self.keeper(reap_orphans=True)
+        at = time.time()
+        for f in self.d.iterdir():
+            os.utime(f, (at - 1799, at - 1799))
+        with mock.patch.object(lk, 'now', return_value=at):
+            self.scan(K)
+        self.assertEqual(self.killed, [[600]])
+        self.assertIn('ORPHAN', (K.k / 'EVENTS').read_text())
+        with mock.patch.object(lk, 'now', return_value=at + 2):
+            self.scan(K)
+        self.assertIn([500], self.killed)
+
     def test_seal_runs_are_never_reaped(self):
         # 1 Nov 2026: a 5.3 GB seal-to-box of campaign evidence ran detached from the session that started it
         self.proc(700, f'python3 /Users/x/.agents/bin/sleepsafe.py --name seal-skard-lane-evidence -- seal-to-box ev {self.C}/lane/http')

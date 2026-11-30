@@ -122,7 +122,7 @@ COORD_LIVE = 1200
 # Events a coordinator may read but that never justify starting one: the lane is healthy and waiting, or the keeper
 # already acted (reaped). A lane silent for STALL seconds (QUIET → STALLED) is actionable.
 # An open line that only states a wait is not launchable work; counting it started three coordinators on 14 Nov.
-WAIT_LINE = re.compile(r'^\s*- \[ \]\s*(\*\*)?(After\b|[^.;]{0,100}?(\bwaits? on\b|\bafter the next (export|release)\b|→\s*integrator))', re.I)
+WAIT_LINE = re.compile(r'^\s*- \[ \]\s*(\*\*)?(After\b|[^.;]{0,100}?(\bwaits? on\b|\bafter the next (export|release)\b|\bafter [^.;]{1,100}\b(?:lands|completes|passes)\b|→\s*integrator))', re.I)
 INFO_KINDS = {'HEAVY-WAIT', 'QUIET', 'ORPHAN', 'STOPPED-BUT-RUNNING', 'STALE-PREVIEW',
               'BUDGET-HOLD', 'BUDGET-OK', 'AUTONOMY-ENDING', 'AUTONOMY-EXPIRED', 'COORDINATOR-RATE-LIMIT',
               'CAPACITY-HELD', 'RELAUNCH-HELD'}
@@ -1414,11 +1414,40 @@ class Keeper:
                 continue
         return total
 
+    def only_gate_waits(self):
+        """An explicit queue wait and the sole unfinished lane's handoff give no idle work.
+
+        Keep this conservative: failures and other event kinds still wake a coordinator.
+        A changed queue or handoff is checked again on every tick.
+        """
+        queue = self.cfg.get('capacity', {}).get('queue')
+        if not queue:
+            return False
+        items = [line for line in read_text(queue).splitlines() if line.lstrip().startswith('- [ ]')]
+        if len(items) != 1 or not WAIT_LINE.search(items[0]):
+            return False
+        lanes = [d for _, ds in self.lanes() for d in ds if not self.final_close(d)]
+        if len(lanes) != 1:
+            return False
+        handoff = lanes[0] / 'HANDOFF.md'
+        return bool(handoff.exists() and re.search(r'\b(?:waits? (?:on|for)|blocked (?:on|by)|unmet gate)\b',
+                                                  read_text(handoff), re.I))
+
     def maybe_start_coordinator(self):
         pending = self.st['events']
         c = self.cfg.get('coordinator', {})
         info = set(c.get('info_kinds', INFO_KINDS))
-        if not any(e.get('kind') not in info for e in pending.values()):
+        actionable = [e for e in pending.values() if e.get('kind') not in info]
+        if not actionable:
+            return
+        idle_kinds = {'IDLE-CAPACITY', 'HANDOFF-IDLE'}
+        if any(e.get('kind') in idle_kinds for e in actionable) and self.only_gate_waits():
+            actionable = [e for e in actionable if e.get('kind') not in idle_kinds]
+        if not actionable:
+            return
+        lease = self.lease()
+        if (lease and self.lease_is_executor(lease)
+                and all(e.get('kind') in {'READY', 'DONE', 'RELEASED-UNINTEGRATED'} for e in actionable)):
             return
         if c.get('max_starts_per_day') == 0:   # an explicit no-coordinator setting (a remote keeper), not a limit that was hit
             return
@@ -1678,7 +1707,40 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         preview = re.compile('|'.join(c.get('preview_patterns', PREVIEW_PATTERNS)))
         old = [p for p, r in table.items() if p not in protected and r['ppid'] == 1
                and r['age'] >= c.get('orphan_age_minutes', 30) * 60]
-        cwd = proc_cwds([p for p in old if not any(root in table[p]['cmd'] for root in roots)])
+        # Even argv-matched orphans need cwd evidence: their owner may still be working in that tree.
+        interactive = [p for p, r in table.items() if session_proc(r['cmd'], INTERACTIVE_NAMES)]
+        cwd = proc_cwds([*old, *interactive])
+        worktree_roots = [self.repo / '.claude/worktrees', self.repo / '.codex/worktrees',
+                          *map(Path, c.get('worktree_roots', []))]
+
+        def worktree(where):
+            path = Path(where).resolve() if where else None
+            if path is None:
+                return None
+            for parent in [path, *path.parents]:
+                if (parent / '.git').exists() or parent.parent in worktree_roots:
+                    return parent
+            return None
+
+        active_trees = {worktree(cwd.get(p)) for p in interactive}
+        # State folders and worktrees normally share a name; registry paths also cover renamed trees.
+        registry = Path(os.environ.get('LANE_REGISTRY_DIR', Path.home() / '.agents/lanes'))
+        for _, lane in lanes:
+            if now() - max(newest_in(folder) for folder in driver_dirs(lane)) > 1800:
+                continue
+            for root in worktree_roots:
+                tree = root / lane.name
+                if tree.is_dir():
+                    active_trees.add(tree.resolve())
+            try:
+                row = json.loads((registry / (lane.name + '.json')).read_text())
+                if isinstance(row, dict) and isinstance(row.get('path'), str) and row['path']:
+                    active_trees.add(Path(row['path']).resolve())
+            except (OSError, ValueError, TypeError):
+                pass
+        active_trees.discard(None)
+        cwd_protected = {p for p in old if worktree(cwd.get(p)) in active_trees}
+        protected |= cwd_protected | descendants(table, cwd_protected)
 
         def under(p, paths):
             where = cwd.get(p, '') + '/'
@@ -1952,7 +2014,11 @@ def main():
     mode = args.pop(0) if args else 'status'
     cfg = DEFAULT_CONFIG
     if '--config' in args:
-        i = args.index('--config'); cfg = Path(args[i + 1]); del args[i:i + 2]
+        i = args.index('--config')
+        if i + 1 >= len(args) or args[i + 1].startswith('--'):
+            print('--config needs a file path', file=sys.stderr)
+            sys.exit(2)
+        cfg = Path(args[i + 1]); del args[i:i + 2]
     dry = '--dry-run' in args
     if mode == 'ack':
         local_only = '--local-only' in args
@@ -2012,19 +2078,29 @@ def main():
             sys.exit(2)
         K.retire(sid)
     elif mode == 'lease':
-        opt = lambda f, d=None: args[args.index(f) + 1] if f in args else d
-        if '--release' in args:
+        import argparse
+        parser = argparse.ArgumentParser(prog='lane-keeper.py lease')
+        parser.add_argument('--owner')
+        parser.add_argument('--minutes', type=float)
+        parser.add_argument('--note', default='')
+        parser.add_argument('--release', action='store_true')
+        parser.add_argument('--no-queue', action='store_true')
+        options = parser.parse_args(args)
+        if options.release:
+            if options.minutes is not None or options.no_queue or options.note:
+                parser.error('--release accepts only --owner')
             holder = K.lease()
-            if opt('--owner') and holder and holder.get('owner') != opt('--owner'):
-                print(f"lease held by {holder.get('owner')}, not {opt('--owner')}: left in place"); return
+            if options.owner and holder and holder.get('owner') != options.owner:
+                print(f"lease held by {holder.get('owner')}, not {options.owner}: left in place")
+                sys.exit(1)
             K.release_lease(); return
-        if not opt('--owner') or not opt('--minutes'):
-            sys.exit('lease needs --owner NAME --minutes N (or --release)')
-        holder = K.take_lease(opt('--owner'), float(opt('--minutes')), opt('--note', ''), queue='--no-queue' not in args)
+        if not options.owner or not options.owner.strip() or options.minutes is None or not 0 < options.minutes <= 60:
+            parser.error('lease needs --owner NAME --minutes N (greater than zero, at most 60), or --release')
+        holder = K.take_lease(options.owner, options.minutes, options.note, queue=not options.no_queue)
         if holder:
             how = {'hold': 'reserved by', 'queue': 'queued behind'}.get(holder.get('reason'), 'held by')
             print(f"lease refused: {how} {holder.get('owner')} until {time.strftime('%H:%M:%S', time.localtime(float(holder['until'])))}", file=sys.stderr)
-            sys.exit(3)
+            sys.exit(1)
     elif mode == 'release-hold':
         opt = lambda f, d=None: args[args.index(f) + 1] if f in args else d
         if '--clear' in args:
