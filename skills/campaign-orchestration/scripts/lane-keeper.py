@@ -240,8 +240,8 @@ def lease_holder_pid():
             row = subprocess.run(['ps', '-o', 'ppid=,command=', '-p', str(pid)],
                                  capture_output=True, text=True, check=True).stdout.strip()
             ppid, command = row.split(None, 1)
-            argv = shlex.split(command)
-            names = [Path(arg).name for arg in argv]
+            # ps joins argv with spaces and no quoting, so a prompt with an apostrophe must not be shell-parsed
+            names = [Path(arg).name for arg in command.split()]
             if (any(name in ('claude', 'codex', 'claude-code', 'codex.js') for name in names)
                     or 'drive-loop.sh' in names
                     or (names and names[0] in ('bash', '/bin/bash') and 'run.sh' in names)):

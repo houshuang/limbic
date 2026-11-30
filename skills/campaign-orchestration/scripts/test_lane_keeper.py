@@ -1681,6 +1681,26 @@ class LeaseHolderTest(unittest.TestCase):
                                   subprocess.CompletedProcess([], 0, '1 sleep 60')):
             self.assertEqual(lk.lease_holder_pid(), 100)
 
+    def test_unbalanced_quotes_in_session_command_still_find_the_session(self):
+        for command in ("claude -p don't stop", '/opt/bin/codex exec say "hi'):
+            with self.subTest(command=command), mock.patch.object(lk.os, 'getppid', return_value=100), \
+                    mock.patch.object(lk.subprocess, 'run', side_effect=[
+                        subprocess.CompletedProcess([], 0, '200 /bin/zsh -c python lease'),
+                        subprocess.CompletedProcess([], 0, '300 ' + command)]):
+                self.assertEqual(lk.lease_holder_pid(), 200)
+
+    def test_real_claude_process_with_apostrophe_prompt_holds_the_lease(self):
+        with tempfile.TemporaryDirectory() as d:
+            claude, out = Path(d) / 'claude', Path(d) / 'holder'
+            probe = (f'import importlib.util,sys; s=importlib.util.spec_from_file_location("lk", {str(Path(lk.__file__))!r}); '
+                     f'm=importlib.util.module_from_spec(s); s.loader.exec_module(m); '
+                     f'open({str(out)!r},"w").write(str(m.lease_holder_pid()))')
+            claude.write_text('#!/bin/bash\n/bin/zsh -c "$PROBE"\necho $$ > "$OUT.session"\n')
+            claude.chmod(0o755)
+            env = dict(os.environ, PROBE=f'/usr/bin/python3 -c {shlex.quote(probe)}', OUT=str(out))
+            subprocess.run([str(claude), '-p', "Integrate the lane; don't stop"], env=env, check=True, timeout=60)
+            self.assertEqual(out.read_text(), Path(str(out) + '.session').read_text().strip())
+
 
 
 if __name__ == '__main__':
