@@ -230,6 +230,28 @@ def birth(p):
         return 0
 
 
+def lease_holder_pid():
+    """Nearest session/job ancestor, rather than the short-lived lease CLI or its shell."""
+    parent = os.getppid()
+    pid, seen = parent, set()
+    while pid > 1 and pid not in seen:
+        seen.add(pid)
+        try:
+            row = subprocess.run(['ps', '-o', 'ppid=,command=', '-p', str(pid)],
+                                 capture_output=True, text=True, check=True).stdout.strip()
+            ppid, command = row.split(None, 1)
+            argv = shlex.split(command)
+            names = [Path(arg).name for arg in argv]
+            if (any(name in ('claude', 'codex', 'claude-code', 'codex.js') for name in names)
+                    or 'drive-loop.sh' in names
+                    or (names and names[0] in ('bash', '/bin/bash') and 'run.sh' in names)):
+                return pid
+            pid = int(ppid)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            break
+    return parent
+
+
 def alive(pidfile, pid=None):
     """A pid file is written after its process starts; a process that started later holds a recycled pid."""
     if Path(pidfile).name == "driver.pid" and not owns_process(Path(pidfile).parent, pid if pid is not None else read_text(pidfile)):
@@ -1190,7 +1212,7 @@ class Keeper:
     def set_lease(self, owner, minutes, note=''):
         if not owner or not 0 < minutes <= 60:
             raise ValueError('lease duration must be greater than zero and at most 60 minutes; renew as needed')
-        L = {'owner': owner, 'until': now() + minutes * 60, 'note': note, 'set': stamp()}
+        L = {'owner': owner, 'until': now() + minutes * 60, 'note': note, 'set': stamp(), 'pid': lease_holder_pid()}
         (self.k / 'LEASE').write_text(json.dumps(L) + '\n')
         self.log(f'LEASE {owner} for {minutes} min{": " + note if note else ""}')
 
@@ -1265,6 +1287,33 @@ class Keeper:
             self._save_waiters([w for w in waiters if w is not mine])
             self.set_lease(owner, minutes, note)
         return None
+
+    def release_orphan_lease(self):
+        """Do not let a dead holder suppress coordinators until the lease expires."""
+        with open(self.k / 'lease.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            lease = self.lease()
+            if not lease or 'pid' not in lease:
+                return  # old-format leases retain their expiry-only behaviour
+            try:
+                pid = int(lease['pid'])
+                if pid <= 0:
+                    return
+                os.kill(pid, 0)
+                return
+            except ProcessLookupError:
+                pass
+            except (OSError, ValueError, TypeError):
+                return  # permission errors and malformed pids do not prove death
+            if self.lease_is_executor(lease):
+                try:
+                    age = now() - time.mktime(time.strptime(lease['set'], '%Y-%m-%d %H:%M:%S'))
+                except (KeyError, ValueError, TypeError, OverflowError):
+                    return
+                if age <= 10 * 60:
+                    return
+            (self.k / 'LEASE').unlink(missing_ok=True)
+            self.log(f"LEASE-ORPHAN owner={lease.get('owner', '')} pid={pid}")
 
     def release_lease(self):
         (self.k / 'LEASE').unlink(missing_ok=True)
@@ -1842,6 +1891,7 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         except OSError:
             return
         (self.k / 'heartbeat').touch()
+        self.release_orphan_lease()
         try:
             self.update_budget()
         except Exception as e:   # a budget fault must not stop lanes: fall back to allowing

@@ -1,5 +1,6 @@
 """Run: python3 skills/campaign-orchestration/scripts/test_lane_keeper.py"""
 import sys
+import contextlib, shlex
 import datetime as dt
 import importlib.util, io, json, os, re, signal, subprocess, tempfile, time, unittest
 from unittest import mock
@@ -1557,6 +1558,129 @@ class AlifEventsTest(unittest.TestCase):
         scoped = self.cli('ack', str(self.mac_keeper_dir), '--local-only', 'the', 'Mac', 'floor')
         self.assertEqual(scoped.returncode, 0, scoped.stderr)
         self.assertTrue((self.mac_keeper_dir / 'HANDLED').read_text().endswith(' the Mac floor\n'))
+
+
+class LeaseHolderTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name)
+        self.cfg = self.tmp / 'config.json'
+        self.cfg.write_text(json.dumps({'repo': str(self.tmp / 'repo'),
+                                       'state': str(self.tmp / 'state'), 'campaigns': []}))
+        self.K = lk.Keeper(self.cfg)
+
+    def holder(self, owner='coordinator-test'):
+        # A real bash job takes the lease, then becomes sleep under the same pid.
+        script = self.tmp / 'run.sh'
+        script.write_text(shlex.join([sys.executable, str(Path(lk.__file__)), 'lease',
+                                     '--config', str(self.cfg), '--owner', owner, '--minutes', '60'])
+                          + '\nexec sleep 60\n')
+        proc = subprocess.Popen(['bash', str(script)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        def stop():
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            proc.stderr.close()
+        self.addCleanup(stop)
+        deadline = time.monotonic() + 5
+        while not self.K.lease() and time.monotonic() < deadline and proc.poll() is None:
+            time.sleep(.02)
+        self.assertIsNotNone(self.K.lease())
+        return proc
+
+    def periodic_pass(self):
+        # Exercise tick's real lease handling while isolating unrelated host operations.
+        import report
+        with contextlib.ExitStack() as stack:
+            for name in ('update_budget', 'runaways', 'disk_hooks', 'prune_state',
+                         'check_release_scope', 'released_unintegrated', 'schedule_events',
+                         'capacity_event', 'clear_events', 'maybe_start_coordinator', 'notify'):
+                stack.enter_context(mock.patch.object(self.K, name))
+            stack.enter_context(mock.patch.object(self.K, 'lanes', return_value=[]))
+            stack.enter_context(mock.patch.object(self.K, 'pull_remote', return_value=[]))
+            stack.enter_context(mock.patch.object(report, 'tick'))
+            self.K.tick()
+
+    def test_dead_holder_does_not_block_approved_lanes(self):
+        # 30 Nov: three dead coordinator holders delayed approved lanes 35, 44 and 26 minutes.
+        proc = self.holder()
+        proc.kill(); proc.wait()
+        self.periodic_pass()
+        self.assertIsNone(self.K.lease())
+        self.assertIn(f'LEASE-ORPHAN owner=coordinator-test pid={proc.pid}',
+                      (self.K.k / 'keeper.log').read_text())
+
+    def test_live_holder_keeps_lease(self):
+        proc = self.holder()
+        self.assertEqual(self.K.lease()['pid'], proc.pid)
+        self.periodic_pass()
+        self.assertEqual(self.K.lease()['pid'], proc.pid)
+
+    def test_old_format_lease_is_untouched_after_holder_dies(self):
+        proc = self.holder()
+        lease = self.K.lease()
+        lease.pop('pid')
+        path = self.K.k / 'LEASE'
+        path.write_text(json.dumps(lease))
+        before = path.read_bytes()
+        proc.kill(); proc.wait()
+        self.periodic_pass()
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_dead_executor_keeps_lease_until_older_than_ten_minutes(self):
+        campaign = self.tmp / 'campaign'
+        (campaign / 'executor').mkdir(parents=True)
+        self.K.cfg['campaigns'] = [str(campaign)]
+        proc = self.holder('executor')
+        self.assertEqual(self.K.lease()['pid'], proc.pid)
+        started = time.mktime(time.strptime(self.K.lease()['set'], '%Y-%m-%d %H:%M:%S'))
+        proc.kill(); proc.wait()
+        with mock.patch.object(lk, 'now', return_value=started + 600):
+            self.periodic_pass()
+            self.assertIsNotNone(self.K.lease())
+        with mock.patch.object(lk, 'now', return_value=started + 601):
+            self.periodic_pass()
+            self.assertIsNone(self.K.lease())
+        self.assertIn(f'LEASE-ORPHAN owner=executor pid={proc.pid}',
+                      (self.K.k / 'keeper.log').read_text())
+
+    def test_live_executor_keeps_old_lease(self):
+        campaign = self.tmp / 'campaign'
+        (campaign / 'executor').mkdir(parents=True)
+        self.K.cfg['campaigns'] = [str(campaign)]
+        proc = self.holder('executor')
+        with mock.patch.object(lk, 'now', return_value=lk.now() + 601):
+            self.periodic_pass()
+            self.assertEqual(self.K.lease()['pid'], proc.pid)
+
+    def test_same_owner_renewal_records_new_holder(self):
+        first = self.holder()
+        first_pid = self.K.lease()['pid']
+        first.kill(); first.wait()
+        # holder() must wait for the renewed lease rather than the old file.
+        self.K.release_lease()
+        second = self.holder()
+        self.assertNotEqual(first_pid, second.pid)
+        with mock.patch.object(lk, 'lease_holder_pid', return_value=first_pid):
+            self.K.set_lease('coordinator-test', 60)
+        with mock.patch.object(lk, 'lease_holder_pid', return_value=second.pid):
+            self.K.take_lease('coordinator-test', 60)
+        self.assertEqual(self.K.lease()['pid'], second.pid)
+
+    def test_nearest_job_or_session_ancestor_and_parent_fallback(self):
+        for command in ('/bin/bash /tmp/run.sh', 'bash /tmp/drive-loop.sh job',
+                        '/opt/bin/codex exec brief', '/opt/bin/claude -p brief'):
+            with self.subTest(command=command), mock.patch.object(lk.os, 'getppid', return_value=100), \
+                    mock.patch.object(lk.subprocess, 'run', side_effect=[
+                        subprocess.CompletedProcess([], 0, '200 /bin/sh -c python lease'),
+                        subprocess.CompletedProcess([], 0, '300 ' + command)]):
+                self.assertEqual(lk.lease_holder_pid(), 200)
+        with mock.patch.object(lk.os, 'getppid', return_value=100), \
+                mock.patch.object(lk.subprocess, 'run', return_value=
+                                  subprocess.CompletedProcess([], 0, '1 sleep 60')):
+            self.assertEqual(lk.lease_holder_pid(), 100)
+
 
 
 if __name__ == '__main__':
