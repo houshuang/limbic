@@ -941,6 +941,7 @@ class Keeper:
             yield C, [d for d in sorted(C.iterdir()) if d.is_dir() and ((d / 'pid').exists() or (d / 'STOP').exists() or any(d.glob('HANDOFF*.md')) or any((p / 'driver.pid').exists() for p in driver_dirs(d)))]
 
     def clear_events(self, remote_pending):
+        cleared = set()
         for key, e in list(self.st['events'].items()):
             if key.startswith('remote|'):
                 host = e['lane'].split(':', 1)[0]
@@ -949,10 +950,16 @@ class Keeper:
                 configured = {r['ssh'] for r in self.cfg.get('remote_events', [])}
                 if host not in configured or (host in remote_pending and (e['lane'], e['kind']) not in remote_pending[host]):
                     del self.st['events'][key]
+                    cleared.add(key)
                 continue
             d = Path(e['lane'])
             if not d.exists() or self.acked(d) > e['t']:
                 del self.st['events'][key]
+                cleared.add(key)
+        S = self.st.get('coordinator') or {}
+        if cleared and any(k in cleared for k in S.get('last_keys', [])):
+            S['same'] = 0
+            S['stuck_noted'] = False
 
     # another machine's keeper
     def pull_remote(self):
@@ -1381,7 +1388,9 @@ class Keeper:
         if now() - S.get('last', 0) < c.get('min_gap_minutes', 10) * 60:
             return
         keys = sorted(k for k, e in pending.items() if e.get('kind') not in info)
-        if keys == S.get('last_keys') and S.get('same', 0) >= 2:
+        key_sigs = [f"{k}@{pending[k].get('t', 0)}" for k in keys]
+        same_events = (key_sigs == S['last_key_sigs']) if 'last_key_sigs' in S else (keys == S.get('last_keys'))
+        if same_events and S.get('same', 0) >= 2:
             if not S.get('stuck_noted'):
                 S['stuck_noted'] = True
                 self.log('COORDINATOR-STUCK: two coordinators left the same events pending; waiting for a human or an ack')
@@ -1399,8 +1408,8 @@ class Keeper:
             self.event(self.k, 'COORDINATOR-RATE-LIMIT', reason, key=f'coordinator-rate|{int(now() // 3600)}', name='coordinator')
             return
         starts.append(now())
-        S['same'] = S.get('same', 0) + 1 if keys == S.get('last_keys') else 1
-        S.update(last=now(), last_keys=keys, starts=S['starts'] + 1, stuck_noted=False)
+        S['same'] = S.get('same', 0) + 1 if same_events else 1
+        S.update(last=now(), last_keys=keys, last_key_sigs=key_sigs, starts=S['starts'] + 1, stuck_noted=False)
         (self.k / 'COORDINATOR-STUCK.md').unlink(missing_ok=True)
         handover = self.handover()
         script = SCRIPTS / 'lane-keeper.py'
@@ -1738,6 +1747,9 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         C = self.st.setdefault('capacity', {})
         if not open_items or running >= target:
             C.pop('held', None)
+            C.pop('limits_held', None)
+            self.st['events'].pop('capacity-held|budget', None)
+            self.st['events'].pop('capacity-held|limits', None)
             return
         gates = getattr(self, 'gates', {})
         held = {e: gates[e][1] for e in budget.ENGINES if e in gates and not gates[e][0]} if self.budget_on() else {}
@@ -1749,6 +1761,7 @@ retire refuses an over-long or run-together handover, so fix it and retire again
                            key='capacity-held|budget', name='queue')
             return
         C.pop('held', None)
+        self.st['events'].pop('capacity-held|budget', None)
         # Check host disk/memory room before waking a coordinator for IDLE-CAPACITY (29 Nov 2026:
         # 46 Opus coordinators spawned in 10 h while disk sat below the floor, 56% pure ack no-ops).
         limits_file = c.get('limits_file')
@@ -1766,6 +1779,7 @@ retire refuses an over-long or run-together handover, so fix it and retire again
                                key='capacity-held|limits', name='queue')
                 return
         C.pop('limits_held', None)
+        self.st['events'].pop('capacity-held|limits', None)
         if now() - C.get('last', 0) < c.get('every_minutes', 60) * 60:
             return
         C['last'] = now()

@@ -1,13 +1,15 @@
 #!/bin/bash
 # Usage: drive-loop.sh [--once] <state-dir> <name> <limit-seconds> -- <driver command…>
 # Runs a cache-resuming driver under sleepsafe until it exits 0 or a stop file appears.
-#  - exit 124/125 (sleepsafe awake-time limit / wake) restarts at once: a time limit is not an outcome
+#  - exit 124/125 (sleepsafe awake-time limit / wake) restarts at once in repeating loops;
+#    in --once mode sleepsafe gets --no-restart-on-wake and consecutive exit-124 restarts are capped
+#    at $DRIVE_LOOP_ONCE_LIMIT_RETRIES (default 2) before writing DRIVER-FAILED.md and exiting 124
 #  - a repeating loop whose driver ran at least $DRIVE_LOOP_MIN_RUN seconds (default 60) and was ended by SIGTERM
 #    (241: sleepsafe's exit for a TERMed child; 143) restarts it without counting a failure: that is a deliberate
 #    worker restart, and a long-lived driver died on its third one. A shorter run ended so is a kill loop and counts.
 #  - any other non-zero exit counts; three in a row writes DRIVER-FAILED.md (log tail) and stops,
 #    so lane-audit.sh and the watcher see a failure instead of a quiet lane
-#  - --once: the first non-zero exit other than 124/125 ends the loop (a release cycle must not rerun itself)
+#  - --once: the first non-zero exit other than bounded exit-124 retries ends the loop (a release cycle must not rerun itself)
 # Writes its own pid to <state-dir>/driver.pid and its arguments to driver.cmd; on exit it writes DRIVER-EXIT
 # (the exit code, or «term»). lane-keeper.py restarts a drive-loop that was killed (no DRIVER-EXIT, or «term»),
 # so stop one deliberately with <state-dir>/STOP, never with kill alone.

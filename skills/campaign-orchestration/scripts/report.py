@@ -54,7 +54,8 @@ def main_log(K, hours=12):
 
 
 def health_notes(K):
-    """Zero-token health summary: main-check status and unused APPROVE reviews older than 30 min."""
+    """Zero-token health summary: main-check status and recent unused APPROVE reviews (30m..48h)."""
+    import glob
     import json
     lk = _lk(K)
     notes = []
@@ -66,22 +67,39 @@ def health_notes(K):
         except (OSError, ValueError):
             pass
     now = lk.now()
+    max_age = float((K.cfg.get('overseer') or {}).get('review_max_age_hours', 48)) * 3600
+    seen = set()
+    lane_dirs = []
     for cpath in K.cfg.get('campaigns', []):
         cdir = Path(cpath)
-        if not cdir.is_dir():
+        if cdir.is_dir():
+            for d in sorted(cdir.iterdir()):
+                if d.is_dir():
+                    key = str(d.resolve())
+                    if key not in seen:
+                        seen.add(key)
+                        lane_dirs.append(d)
+    for pattern in (K.cfg.get('overseer') or {}).get('review_globs', []):
+        for match in sorted(glob.glob(str(pattern))):
+            d = Path(match).parent
+            if d.is_dir():
+                key = str(d.resolve())
+                if key not in seen:
+                    seen.add(key)
+                    lane_dirs.append(d)
+    for d in lane_dirs:
+        if (d / 'RETIRED').exists():
             continue
-        for d in sorted(cdir.iterdir()):
-            if not d.is_dir() or (d / 'RETIRED').exists():
-                continue
-            rev = d / 'REVIEW.md'
-            if rev.is_file():
-                rm = lk.mtime(rev)
-                if rm > K.acked(d) and now - rm > 1800:
-                    try:
-                        if 'APPROVE' in rev.read_text(errors='replace')[:1200]:
-                            notes.append(f'unused APPROVE: {d.name} ({int((now - rm) / 60)}m)')
-                    except OSError:
-                        pass
+        rev = d / 'REVIEW.md'
+        if rev.is_file():
+            rm = lk.mtime(rev)
+            age = now - rm
+            if rm > K.acked(d) and 1800 < age <= max_age:
+                try:
+                    if 'APPROVE' in rev.read_text(errors='replace')[:1200]:
+                        notes.append(f'unused APPROVE: {d.name} ({int(age / 60)}m)')
+                except OSError:
+                    pass
     return notes
 
 

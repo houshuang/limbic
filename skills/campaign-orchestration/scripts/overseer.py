@@ -16,14 +16,88 @@ waited about an hour for review, and a lane that launched its own review from in
 and nobody noticed. A failed review is reported in the overseer report and retried at most every 30 minutes.
 """
 import fcntl
+import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+DEFAULT_INFO_KINDS = {
+    'HEAVY-WAIT', 'QUIET', 'ORPHAN', 'STOPPED-BUT-RUNNING', 'STALE-PREVIEW',
+    'BUDGET-HOLD', 'BUDGET-OK', 'AUTONOMY-ENDING', 'AUTONOMY-EXPIRED',
+    'COORDINATOR-RATE-LIMIT', 'CAPACITY-HELD', 'RELAUNCH-HELD',
+    'PARKED-STALE', 'DRIVER-OWNER',
+}
+
+
+def _mtime(path):
+    try:
+        return Path(path).stat().st_mtime
+    except OSError:
+        return 0
+
+
+def _acked_mtime(lane):
+    return max(_mtime(lane / 'HANDLED'), _mtime(lane / 'RETIRED'), _mtime(lane / 'MERGED.md'))
+
+
+def _pid_alive(pid_file, max_age_seconds=5400):
+    """Return pid if coordinator.pid points to a live, non-recycled process within max_age_seconds."""
+    try:
+        pm = pid_file.stat().st_mtime
+        if max_age_seconds and time.time() - pm > float(max_age_seconds):
+            return None
+        pid = int(pid_file.read_text().split()[0])
+        if pid <= 0:
+            return None
+        os.kill(pid, 0)
+    except (OSError, ValueError, IndexError):
+        return None
+    try:
+        out = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
+        started = time.mktime(time.strptime(' '.join(out.split()), '%a %b %d %H:%M:%S %Y'))
+        if started > pm + 5:
+            return None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return pid
+
+
+def _review_lane_dirs(cfg, o):
+    """All candidate lane directories across campaigns and overseer.review_globs, deduped."""
+    seen = set()
+    dirs = []
+    for cpath in cfg.get('campaigns', []):
+        cdir = Path(cpath)
+        if not cdir.is_dir():
+            continue
+        for lane in sorted(cdir.iterdir()):
+            if lane.is_dir():
+                key = str(lane.resolve())
+                if key not in seen:
+                    seen.add(key)
+                    dirs.append(lane)
+    for pattern in (o or {}).get('review_globs', []):
+        for match in sorted(glob.glob(str(pattern))):
+            lane = Path(match).parent
+            if lane.is_dir():
+                key = str(lane.resolve())
+                if key not in seen:
+                    seen.add(key)
+                    dirs.append(lane)
+    return dirs
+
+
+def anomaly_signature(line):
+    """Normalize fluctuating age/disk numbers so unchanged anomalies dedupe across quiet ticks."""
+    s = re.sub(r'\s*\(\d+m(?: old)?\)$', '', line)
+    s = re.sub(r'^free disk [0-9.]+ GiB (< floor .+)$', r'free disk \1', s)
+    return s
 
 
 def load(config):
@@ -41,20 +115,18 @@ def budget_ok():
     return line.startswith('claude: OK'), line
 
 
-def coordinator_active(cfg):
-    """Return a short reason if a keeper coordinator or unexpired lease is active, else None."""
+def coordinator_active(cfg, o=None):
+    """Return a short reason if a keeper coordinator (within max age) or unexpired lease is active, else None."""
     state_dir = cfg.get('state')
     if not state_dir:
         return None
     keeper = Path(state_dir) / 'keeper'
     pid_file = keeper / 'coordinator.pid'
+    max_age = float((o or {}).get('coordinator_max_age_minutes', 90)) * 60
     if pid_file.is_file():
-        try:
-            pid = int(pid_file.read_text().strip())
-            os.kill(pid, 0)
+        pid = _pid_alive(pid_file, max_age_seconds=max_age)
+        if pid is not None:
             return f'coordinator pid {pid} active'
-        except (OSError, ValueError):
-            pass
     lease_file = keeper / 'LEASE'
     if lease_file.is_file():
         try:
@@ -71,6 +143,7 @@ def detect_anomalies(cfg, o):
     anomalies = []
     now = time.time()
     repo = Path(cfg.get('repo', '.'))
+    max_review_age = float((o or {}).get('review_max_age_hours', 48)) * 3600
     # 1. Red main-check.json
     mc = repo / 'state' / 'main-check.json'
     if mc.is_file():
@@ -80,30 +153,28 @@ def detect_anomalies(cfg, o):
                 anomalies.append(f'main-check RED ({data.get("blocking_items", "?")} blocking items on {str(data.get("head", ""))[:9]})')
         except (OSError, ValueError):
             pass
-    # 2. Unused APPROVE review older than 30 min, or unacked DRIVER-FAILED.md
-    for cpath in cfg.get('campaigns', []):
-        cdir = Path(cpath)
-        if not cdir.is_dir():
+    # 2. Unused APPROVE review (30m..review_max_age_hours) or unacked DRIVER-FAILED.md across campaigns + review_globs
+    for lane in _review_lane_dirs(cfg, o):
+        if (lane / 'RETIRED').exists():
             continue
-        for lane in sorted(cdir.iterdir()):
-            if not lane.is_dir() or (lane / 'RETIRED').exists():
-                continue
-            handled_m = (lane / 'HANDLED').stat().st_mtime if (lane / 'HANDLED').exists() else 0
-            rev = lane / 'REVIEW.md'
-            if rev.is_file():
-                try:
-                    rm = rev.stat().st_mtime
-                    if rm > handled_m and now - rm > 1800 and 'APPROVE' in rev.read_text(errors='replace')[:1200]:
-                        anomalies.append(f'unused REVIEW APPROVE in {lane.name} ({int((now - rm) / 60)}m old)')
-                except OSError:
-                    pass
-            df = lane / 'DRIVER-FAILED.md'
-            if df.is_file():
-                try:
-                    if df.stat().st_mtime > handled_m:
-                        anomalies.append(f'unacked DRIVER-FAILED in {lane.name}')
-                except OSError:
-                    pass
+        acked_m = _acked_mtime(lane)
+        rev = lane / 'REVIEW.md'
+        if rev.is_file():
+            try:
+                rm = rev.stat().st_mtime
+                age = now - rm
+                if rm > acked_m and 1800 < age <= max_review_age and 'APPROVE' in rev.read_text(errors='replace')[:1200]:
+                    anomalies.append(f'unused REVIEW APPROVE in {lane.name} ({int(age / 60)}m old)')
+            except OSError:
+                pass
+        df = lane / 'DRIVER-FAILED.md'
+        if df.is_file():
+            try:
+                dm = df.stat().st_mtime
+                if dm > acked_m and now - dm <= max_review_age:
+                    anomalies.append(f'unacked DRIVER-FAILED in {lane.name}')
+            except OSError:
+                pass
     # 3. Stale actionable keeper events (>45 min old)
     state_dir = cfg.get('state')
     if state_dir:
@@ -111,7 +182,8 @@ def detect_anomalies(cfg, o):
         if kstate.is_file():
             try:
                 st = json.loads(kstate.read_text())
-                info = set((cfg.get('coordinator') or {}).get('info_kinds', ()))
+                coord_cfg = cfg.get('coordinator') or {}
+                info = set(coord_cfg.get('info_kinds', DEFAULT_INFO_KINDS)) | {'CAPACITY-HELD', 'RELAUNCH-HELD'}
                 for ev in (st.get('events') or {}).values():
                     if ev.get('kind') not in info and now - float(ev.get('t', now)) > 2700:
                         anomalies.append(f'stale event {ev.get("kind")} {ev.get("name", "")} ({int((now - float(ev.get("t", now))) / 60)}m)')
@@ -138,26 +210,32 @@ def run(config):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         print('overseer: previous run still active'); return 0
-    if o.get('skip_if_coordinator_live'):
-        active = coordinator_active(cfg)
+    last_file = state / 'last.json'
+    last_ok = False
+    age_min = 1e9
+    last_sigs = []
+    if last_file.is_file():
+        try:
+            last_data = json.loads(last_file.read_text())
+            last_ok = (last_data.get('exit') == 0)
+            age_min = (time.time() - float(last_data.get('t', 0))) / 60.0
+            last_sigs = list(last_data.get('anomaly_sigs') or [])
+        except (OSError, ValueError, TypeError):
+            pass
+    quiet_min = o.get('quiet_interval_minutes')
+    anomalies = detect_anomalies(cfg, o) if (quiet_min or o.get('skip_if_coordinator_live')) else []
+    sigs = sorted(anomaly_signature(a) for a in anomalies)
+    new_sigs = [s for s in sigs if s not in set(last_sigs)]
+    critical_new = any(s.startswith('main-check RED') for s in new_sigs)
+    if o.get('skip_if_coordinator_live') and not critical_new:
+        active = coordinator_active(cfg, o)
         if active:
             print(f'overseer: skipped ({active})'); return 0
-    anomalies = []
-    quiet_min = o.get('quiet_interval_minutes')
-    if quiet_min:
-        last_file = state / 'last.json'
-        last_ok = False
-        age_min = 1e9
-        if last_file.is_file():
-            try:
-                last_data = json.loads(last_file.read_text())
-                last_ok = (last_data.get('exit') == 0)
-                age_min = (time.time() - float(last_data.get('t', 0))) / 60.0
-            except (OSError, ValueError, TypeError):
-                pass
-        anomalies = detect_anomalies(cfg, o)
-        if last_ok and age_min < float(quiet_min) and not anomalies:
+    if quiet_min and last_ok and age_min < float(quiet_min):
+        if not sigs:
             print(f'overseer: quiet ({age_min:.0f}m < {quiet_min}m, 0 anomalies)'); return 0
+        if not new_sigs:
+            print(f'overseer: quiet ({age_min:.0f}m < {quiet_min}m, {len(sigs)} unchanged anomalies)'); return 0
     ok, line = budget_ok()
     stamp = time.strftime('%Y%m%d-%H%M')
     if not ok:
@@ -165,6 +243,11 @@ def run(config):
             f.write(f'\n## {time.strftime("%Y-%m-%d %H:%M")} · overseer skipped: {line}\n')
         return 0
     prompt = Path(o['prompt']).read_text().replace('{REPORT}', o['report']).replace('{NOW}', time.strftime('%Y-%m-%d %H:%M %Z'))
+    if o.get('read_only'):
+        prompt = ('MODE: STRICTLY READ-ONLY AUDIT. You may ONLY append your short summary entry to '
+                  + o['report']
+                  + '. Do NOT edit repository files, take keeper leases, integrate lanes, kill processes, or launch workers.\n\n'
+                  + prompt)
     if anomalies:
         prompt = 'Deterministic anomalies detected before this run:\n' + '\n'.join(f'- {a}' for a in anomalies) + '\n\n' + prompt
     log = state / f'run-{stamp}.log'
@@ -178,7 +261,10 @@ def run(config):
             code = p.returncode
         except subprocess.TimeoutExpired:
             code = 'timeout'
-    (state / 'last.json').write_text(json.dumps({'t': time.time(), 'exit': code, 'log': str(log)}) + '\n')
+    (state / 'last.json').write_text(json.dumps({
+        't': time.time(), 'exit': code, 'log': str(log),
+        'anomaly_sigs': sigs, 'read_only': bool(o.get('read_only')),
+    }) + '\n')
     if code != 0:
         with open(o['report'], 'a') as f:
             f.write(f'\n## {time.strftime("%Y-%m-%d %H:%M")} · overseer run failed ({code}); log {log}\n')
