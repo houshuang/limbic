@@ -86,7 +86,8 @@ Read this before launching worker lanes, and add to it after every incident
   capped. The keeper runs the campaign's own copy of costguard.py, so refresh that copy to get the skip row.
 - A cost-capped lane can write `NEXT-COMMAND`: one command line, `bash <installed scripts>/drive-loop.sh [--once] <lane-state-dir> <job> <limit> -- <driver argv>`. This is an already authorised continuation. The keeper starts it detached instead of a handoff session and consumes the file after launch; use `--once` for release cycles. A handoff may prepare this command even when told to stop new work.
 - Optional `.coordinator.json` `release_scope` names a `RELEASE-SCOPE` file (relative to the repo, or absolute): one commit or path to a lane READY file per line, with `#` comments. READY files resolve relative to the scope file; labelled `HEAD` or `commit` IDs identify deliverables (bases and measurements are ignored). When all are on main and no release cycle is alive, the keeper emits `RELEASE-READY` once per scope hash.
-- **The integration lease is first come, first served, and a release can reserve it.** An owner refused the lease keeps its place while it asks again within 150 seconds (a caller that asks once and exits passes `--no-queue`); a free lease goes to the longest waiter, not the quickest poller. When a release waits for named lanes, run `lane-keeper.py release-hold --owners <lane owners>,release-ship --minutes N`: other owners (new lanes, the importer) are refused until `--clear` or expiry, and the current holder may finish. Measured (skard release 20, 22–23 Nov): without it one required lane waited eight hours behind ten new lanes and the importer.
+- **The integration lease is first come, first served, and a release can reserve it.** An owner refused the lease keeps its place while it asks again within 150 seconds (a caller that asks once and exits passes `--no-queue`); a free lease goes to the longest waiter, not the quickest poller. When a release waits for named lanes, run `lane-keeper.py release-hold --owners <lane owners>,release-ship --minutes N`: other owners (new lanes, the importer) are refused until `--clear` or expiry, `IDLE-CAPACITY` is suppressed (`CAPACITY-HELD`), and the current holder may finish. Measured (skard release 20, 22–23 Nov): without it one required lane waited eight hours behind ten new lanes and the importer.
+- **Machine-readable freeze / interactive captain baton (`lane-keeper.py freeze`).** Prose freezes in `QUEUE.md` are invisible to the keeper: on skard 2–3 Dec 2026, ~90 no-op headless coordinators fired every 15 min against a prose freeze and one started a live release attempt without asking. When an interactive release captain or owner freeze takes over, run `lane-keeper.py freeze --owner <name> --minutes N [--note TEXT]` (max 1440 min; `--clear` to lift). While `keeper/FREEZE` is active, `capacity_event()` emits informational `CAPACITY-HELD` instead of `IDLE-CAPACITY` and `maybe_start_coordinator()` starts zero headless coordinators while events stay visible in `EVENTS` and `STATUS.md`. `coordinator.max_starts_per_day` is also enforced as a hard daily cap (emitting `COORDINATOR-RATE-LIMIT` once per day).
 - Launch and resume resolve the requested CLI (and Node for npm Codex) before consuming handoffs,
   DONE, failure markers or the session cooldown. Refusals name the missing executable. Alif hostnames
   and `/srv/{media/,}agents/skard/` state paths use `CODEX_HOME=/opt/alif/.codex`, including manual drive-loops. Since 2 Nov 2026 it is also the only home: `/root/.codex` links to it and `/etc/environment` sets it, so no command can pick up a stale login.
@@ -383,6 +384,13 @@ twice. Every report pasted into the coordinator stays in its context for the res
 - **Hand off rather than grow.** At ~200k context the coordinator writes a handover and a successor
   continues (enforced by `~/.agents/bin/coordinator-hook.py`). A fresh coordinator with a good handover
   is cheaper than a long-lived one.
+- **Never attach polling Monitors or chatty Agent Teams to a heavy interactive Opus thread.** Measured
+  (skard 2–4 Dec 2026): a single 43-hour interactive Opus session burned $7,349 API-equiv (56% of all
+  project Claude usage), where only 49 of 752 turns (6.5%) were human prompts and **703 turns (93.5%)**
+  were automated wakeups (`432` Agent Teams `teammate-message`, `184` Monitor events, `87` cross-session
+  pings) repeatedly re-reading a 150k+ token context. Use interactive Opus sessions to design, steer and
+  write specs/briefs; delegate execution to headless Codex/Sonnet lanes or single-shot subagents returning
+  one final pointer, and start a fresh thread at major phase boundaries (Design → Implementation → Release).
 
 ## Messages between threads
 

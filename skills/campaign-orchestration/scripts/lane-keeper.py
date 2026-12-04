@@ -35,6 +35,7 @@ keeper/coordinator-<stamp>.log (stream-json); its session id is in keeper/coordi
     lane-keeper.py retire [--config F] [--session ID] [--force]   # ID defaults to $CLAUDE_CODE_SESSION_ID
     lane-keeper.py lease  [--config F] --owner NAME --minutes N [--note TEXT] [--no-queue] | --release
     lane-keeper.py release-hold [--config F] --owners A,B --minutes N [--note TEXT] | --clear   (only these owners get the lease)
+    lane-keeper.py freeze [--config F] --owner NAME --minutes N [--note TEXT] | --clear   (pause headless coordinator & queue launches while an interactive captain or freeze is active)
     lane-keeper.py ack    <lane-dir | host:lane-dir> [note…]
     lane-keeper.py status [--config F]
     lane-keeper.py pause  <lane-dir> [--config F]   # STOP + PAUSED: the drive-loop ends after its current step
@@ -1236,7 +1237,31 @@ class Keeper:
 
     def clear_release_hold(self):
         (self.k / 'RELEASE-HOLD').unlink(missing_ok=True)
+        self.st.setdefault('capacity', {}).pop('release_hold_held', None)
+        self.st['events'].pop('capacity-held|release-hold', None)
         self.log('RELEASE-HOLD cleared')
+
+    def freeze_state(self):
+        """keeper/FREEZE pauses headless coordinator starts and IDLE-CAPACITY while an interactive captain or explicit freeze owns the repo."""
+        try:
+            F = json.loads((self.k / 'FREEZE').read_text())
+            return F if float(F['until']) > now() and isinstance(F.get('owner'), str) and F['owner'].strip() else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def set_freeze(self, owner, minutes, note=''):
+        owner = (owner or '').strip()
+        if not owner or not 0 < minutes <= 1440:
+            raise ValueError('a freeze names an owner and lasts at most 1440 minutes (24 h); renew as needed')
+        F = {'owner': owner, 'until': now() + minutes * 60, 'note': note, 'set': stamp()}
+        (self.k / 'FREEZE').write_text(json.dumps(F) + '\n')
+        self.log(f'FREEZE by {owner} for {minutes:g} min{": " + note if note else ""}')
+
+    def clear_freeze(self):
+        (self.k / 'FREEZE').unlink(missing_ok=True)
+        self.st.setdefault('capacity', {}).pop('freeze_held', None)
+        self.st['events'].pop('capacity-held|freeze', None)
+        self.log('FREEZE cleared')
 
     def lease_waiters(self):
         """Owners refused the lease, oldest first, that asked again within WAITER_TTL."""
@@ -1451,6 +1476,8 @@ class Keeper:
             return
         if c.get('max_starts_per_day') == 0:   # an explicit no-coordinator setting (a remote keeper), not a limit that was hit
             return
+        if self.freeze_state():
+            return
         live = self.coordinator_live()
         if live:
             return
@@ -1463,6 +1490,11 @@ class Keeper:
         today = time.strftime('%F')
         if S.get('day') != today:
             S['day'], S['starts'] = today, 0
+        max_day = c.get('max_starts_per_day')
+        if max_day is not None and max_day > 0 and S.get('starts', 0) >= max_day:
+            reason = f'coordinator daily budget: {S["starts"]}/{max_day} starts on {today}; actionable events pending'
+            self.event(self.k, 'COORDINATOR-RATE-LIMIT', reason, key=f'coordinator-day-rate|{today}', name='coordinator')
+            return
         if now() - S.get('last', 0) < c.get('min_gap_minutes', 10) * 60:
             return
         keys = sorted(k for k, e in pending.items() if e.get('kind') not in info)
@@ -1859,9 +1891,35 @@ retire refuses an over-long or run-together handover, so fix it and retire again
         if not open_items or running >= target:
             C.pop('held', None)
             C.pop('limits_held', None)
+            C.pop('freeze_held', None)
+            C.pop('release_hold_held', None)
             self.st['events'].pop('capacity-held|budget', None)
             self.st['events'].pop('capacity-held|limits', None)
+            self.st['events'].pop('capacity-held|freeze', None)
+            self.st['events'].pop('capacity-held|release-hold', None)
             return
+        F = self.freeze_state()
+        if F:
+            if not C.get('freeze_held'):
+                C['freeze_held'] = now()
+                note = f' ({F["note"]})' if F.get('note') else ''
+                self.event(q.parent, 'CAPACITY-HELD', f'{running} of {target} lanes running, {len(open_items)} open queue '
+                           f'items, held by freeze ({F["owner"]} until {stamp(F["until"])}{note})',
+                           key='capacity-held|freeze', name='queue')
+            return
+        C.pop('freeze_held', None)
+        self.st['events'].pop('capacity-held|freeze', None)
+        H = self.release_hold()
+        if H:
+            if not C.get('release_hold_held'):
+                C['release_hold_held'] = now()
+                note = f' ({H["note"]})' if H.get('note') else ''
+                self.event(q.parent, 'CAPACITY-HELD', f'{running} of {target} lanes running, {len(open_items)} open queue '
+                           f'items, held by release-hold ({", ".join(H["owners"])} until {stamp(H["until"])}{note})',
+                           key='capacity-held|release-hold', name='queue')
+            return
+        C.pop('release_hold_held', None)
+        self.st['events'].pop('capacity-held|release-hold', None)
         gates = getattr(self, 'gates', {})
         held = {e: gates[e][1] for e in budget.ENGINES if e in gates and not gates[e][0]} if self.budget_on() else {}
         if held and len(held) == len(budget.ENGINES):
@@ -2113,6 +2171,18 @@ def main():
             K.set_release_hold([o for o in opt('--owners').split(',') if o], float(opt('--minutes')), opt('--note', ''))
         except ValueError as e:
             sys.exit(f'release-hold refused: {e}')
+    elif mode == 'freeze':
+        opt = lambda f, d=None: args[args.index(f) + 1] if f in args else d
+        if '--clear' in args:
+            K.clear_freeze(); return
+        if not opt('--owner') or not opt('--minutes'):
+            F = K.freeze_state()
+            print(f'freeze: {F["owner"]} until {stamp(F["until"])} {F.get("note", "")}' if F else 'no freeze')
+            return
+        try:
+            K.set_freeze(opt('--owner'), float(opt('--minutes')), opt('--note', ''))
+        except ValueError as e:
+            sys.exit(f'freeze refused: {e}')
     elif mode in ('pause', 'resume'):
         try:
             d = K.lane_dir(args[0])
@@ -2127,6 +2197,9 @@ def main():
         H = K.release_hold()
         if H:
             print(f'release hold: {", ".join(H["owners"])} until {stamp(H["until"])} {H.get("note", "")}')
+        F = K.freeze_state()
+        if F:
+            print(f'freeze: {F["owner"]} until {stamp(F["until"])} {F.get("note", "")}')
         for w in K.lease_waiters():
             print(f'lease waiter: {w["owner"]} since {stamp(w["first"])}')
         for name in ('retired', 'coordinator.session'):

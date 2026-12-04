@@ -109,6 +109,7 @@ def collect(K):
     events = list(K.st['events'].values())
     log = main_log(K)
     L = K.lease() if hasattr(K, 'lease') else None
+    F = K.freeze_state() if hasattr(K, 'freeze_state') else None
     return {
         'time': lk.stamp(),
         'budget': budget.status_lines() if K.budget_on() else ['budget gating off'],
@@ -116,6 +117,7 @@ def collect(K):
         'swap_gb': lk.swap_used_gb(),
         'coordinator': K.coordinator_live() or 'none live',
         'lease': f'{L["owner"]} until {lk.stamp(L["until"])}' if L else '',
+        'freeze': (f'{F["owner"]} until {lk.stamp(F["until"])}' + (f' ({F["note"]})' if F.get('note') else '')) if F else '',
         'health': health_notes(K),
         'decisions': [e for e in events if e.get('kind') not in info],
         'info': [e for e in events if e.get('kind') in info],
@@ -129,7 +131,8 @@ def text(S):
     out = [f'# Keeper status {S["time"]}', '']
     out += S['budget']
     out += [f'disk free {S["disk_gb"]:.0f} GB; swap {S["swap_gb"]:.1f} GB; coordinator: {S["coordinator"]}'
-            + (f'; lease {S["lease"]}' if S['lease'] else '')]
+            + (f'; lease {S["lease"]}' if S['lease'] else '')
+            + (f'; freeze {S["freeze"]}' if S.get('freeze') else '')]
     if S.get('health'):
         out += ['health: ' + ' · '.join(S['health'])]
     out += ['']
@@ -163,7 +166,7 @@ def page(S, live=''):
     cards = ''.join(f'<div class="card {"hold" if ": HOLD" in b or "expired" in b or "not granted" in b else "ok"}">{e(b)}</div>'
                     for b in S['budget'])
     cards += (f'<div class="card">disk {S["disk_gb"]:.0f} GB free · swap {S["swap_gb"]:.1f} GB<br>'
-              f'<span class="mut">coordinator: {e(S["coordinator"])}{" · lease " + e(S["lease"]) if S["lease"] else ""}</span></div>')
+              f'<span class="mut">coordinator: {e(S["coordinator"])}{" · lease " + e(S["lease"]) if S["lease"] else ""}{" · freeze " + e(S["freeze"]) if S.get("freeze") else ""}</span></div>')
     if S.get('health'):
         cls = 'hold' if any('red' in h.lower() or 'unused' in h.lower() for h in S['health']) else 'ok'
         cards += f'<div class="card {cls}">' + '<br>'.join(e(h) for h in S['health']) + '</div>'
