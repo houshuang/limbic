@@ -79,6 +79,19 @@ class LaunchGateTest(unittest.TestCase):
         self.assertIn('launched lane', r.stdout)
         self.assertIn('At least 30 GiB free disk', (self.h.C / 'lane/PROMPT.txt').read_text())
 
+    def test_lane_capacity_quotes_the_lane_command_and_keeps_heavy_floor(self):
+        policy = self.h.root / 'project limits.json'
+        policy.write_text(json.dumps(dict(disk_free_gib=32, lane_disk_free_gib=14, memory_pressure_max=2)))
+        (self.h.root / '.coordinator.json').write_text(json.dumps({
+            'capacity': {'limits_tier': 'lane', 'limits_file': str(policy)}}))
+        r = self.h.launch('sonnet')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        prompt = (self.h.C / 'lane/PROMPT.txt').read_text()
+        self.assertIn('At least 14 GiB', prompt)
+        self.assertIn("check --tier lane --file '" + str(policy) + "'", prompt)
+        self.assertIn('At least 32 GiB', prompt)
+        self.assertIn("check --file '" + str(policy) + "'", prompt)
+
     def test_override_launches_and_is_logged_in_lane_folder(self):
         r = self.h.launch('gpt-6.1-sol', ALLOW_OVER_BUDGET='1')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

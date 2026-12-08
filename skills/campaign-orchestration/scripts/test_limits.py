@@ -17,6 +17,11 @@ class LimitsTest(unittest.TestCase):
         ok, why = limits.room({'disk_free_gib': 0, 'memory_pressure_max': 4})
         self.assertTrue(ok, why)
 
+    def test_quoted_check_uses_the_same_tier(self):
+        policy = dict(disk_free_gib=30, lane_disk_free_gib=15, memory_pressure_max=2)
+        self.assertIn('check --tier lane', limits.quote(policy, tier='lane'))
+        self.assertNotIn('--tier lane', limits.quote(policy))
+
     def test_file_is_read_on_every_call(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, 'limits.json')
