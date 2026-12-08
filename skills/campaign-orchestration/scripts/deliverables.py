@@ -8,6 +8,8 @@ import fcntl
 import os
 import time
 import json
+import shutil
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -151,6 +153,37 @@ def check(lane, *, allow_continuation=False):
 LIVE_LOCK = 'session.live.lock'
 
 
+def copy_session_deliverables(lane):
+    """Expose worktree handoffs to the campaign watcher/reviewer before checking EXPECTS."""
+    lane = Path(lane)
+    registry = Path(os.environ.get('LANE_REGISTRY_DIR', LANE_REGISTRY)) / (lane.name + '.json')
+    if not registry.exists():
+        return  # Generic campaigns need not have a worktree.
+    row = json.loads(registry.read_text())
+    source = Path(row['path']) / 'state'
+    if not source.is_dir() or source.resolve() == lane.resolve():
+        return  # A released/removed worktree has nothing left to deliver.
+    for pattern in ('REVIEW-REQUEST.md', 'DONE.md', 'READY-*.md'):
+        for path in sorted(source.glob(pattern)):
+            if not path.is_file():
+                continue
+            dest = lane / path.name
+            if dest.exists() and dest.stat().st_mtime_ns >= path.stat().st_mtime_ns:
+                continue
+            # Atomic publication keeps overseer from reading half a request;
+            # copy2 preserves the source timestamp for subsequent sessions.
+            fd, name = tempfile.mkstemp(prefix='.' + path.name + '.', dir=str(lane))
+            os.close(fd)
+            temp = Path(name)
+            try:
+                shutil.copy2(path, temp)
+                if not dest.exists() or dest.stat().st_mtime_ns < temp.stat().st_mtime_ns:
+                    temp.replace(dest)
+            finally:
+                if temp.exists():
+                    temp.unlink()
+
+
 def hold_live_session(lane):
     """(fd, None) while this process is the lane's only live session, else (None, holder pid text).
 
@@ -188,6 +221,14 @@ def main():
                 (Path(lane) / 'pid').write_text(holder + '\n')
             return 3
     code = run(lane, sys.argv[4:], inherited=mode == 'session')
+    if mode == 'session':
+        try:
+            copy_session_deliverables(lane)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            reason = 'deliverable copy failed for ' + str(lane) + ': ' + str(error)
+            print(reason, file=sys.stderr)
+            code = code or 65
+            write(lane, sys.argv[4:], code, reason=reason)
     if code == 0 and not live_driver(lane, children_only=True):
         code = check(lane)
     (Path(lane) / 'SESSION-EXIT').write_text(str(code) + '\n')
