@@ -25,3 +25,7 @@ Cloud ChatGPT/Claude account upload, scanning, activation and end-to-end invocat
 ## Update — 18 October 2026
 
 Added bounded lessons from a phone-photographed book (platform-engine language coverage, silent empty Tesseract output, geometry crops, independent-engine agreement screen, delegated copyrighted batches, minimal retake lists) to `SKILL.md` and four references. Six focused tests: passed against a rebuilt archive (9 files; SHA-256 `cfa737dd26d8af3a9efc863a5f77a229e0745f0bbbeaa7a028814b7e0d8a024d`, 20823 bytes; `.skill` identical). Portability grep found no project paths or model names. Skill-creator validators and cloud upload were not rerun.
+
+## Update — 9 December 2026
+
+Added `scripts/smart_ocr.py`, the benchmarked route (three cheap readers vote at 1200 px; any unsure word sends the page to Gemini 3.1 Pro), and rewrote `SKILL.md` around it. The benchmark numbers and limits are in `references/evidence.md`. 18 tests passed against a rebuilt archive (10 files; SHA-256 `07e87dbeb4077e75f72856ca8e74313dc8cb2abe0abd569c4bacef54d9dfd3f2`, 38003 bytes; `.skill` identical). Recognition was checked outside this repository: the script's vote matched the lab's escalation decision on 99% of 229 pages, and an A/B on 20 held-out pages scored 88 word errors with the skill against 154 without, with 13 pages passing in both. The skill now names models and needs Gemini and OpenAI API keys for the script route; the image-reading route still needs neither. Skill-creator validators and cloud upload were not rerun.
