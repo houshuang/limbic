@@ -38,3 +38,13 @@ label(rep["results"]["p1"].answers["format"], threshold=0.8, fallback="hold")
   classified with no debate option comes back as news. Include an `other` option and read its share.
 - **Language.** Gemini Decisions handled Norwegian programme descriptions well (23 Nov 2026). Jev was
   fast but wrong on Norwegian commands in Polaris tests (12 Nov 2026); probe it before trusting it there.
+
+## Raw API (when not going through `run_decisions`)
+
+- **Gemini Decisions:** `POST https://generativelanguage.googleapis.com/v1beta/decisions`, header
+  `x-goog-api-key: $GEMINI_API_KEY`, model `gemini-decision-1`. Body
+  `{model, input, questions: {name: {type: "choice", instructions, criteria: {option: description}}}}`;
+  reply `answers.<name>.{choice, confidence, probabilities}`. Reference client:
+  Polaris `packages/server-ai/src/contextualShortcutDecision.ts` (PR 12888).
+- **TypeSafe Jev** (jevai.net, docs.typesafe.ai): `POST https://api.typesafe.ai/v1/systemone`, Bearer key,
+  models `jev-1.14.0`/`jev-latest`, question types choice/noul/score/box.
