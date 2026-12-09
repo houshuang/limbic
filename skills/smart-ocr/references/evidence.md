@@ -17,6 +17,27 @@ Observed failures and source-bound remedies:
 - An automated reviewer confidently suggested changing a correct printed word. Source adjudication rejected the suggestion rather than accepting review output as gold.
 - An apparent second edition resolved to the same digitized witness. It could not count as an independent test book.
 
+## Phone-photographed modern book, 18 October 2026
+
+About 570 handheld photographs of a recent two-column Norwegian book, with endnotes and bibliography, were re-read after a page-level local OCR draft proved unusable on many pages (column cuts, facing-page bleed, mangled superscripts). Tight text-block crops from a platform engine's line geometry, read by a vision model under the literal contract, gave clean reflowed text with raised note markers placed correctly; every printed folio read matched the earlier page locators, and every body note marker matched a parsed endnote. These are consistency checks, not measured accuracy.
+
+- The platform engine lacked the language, so its diacritics were unusable, but its layout made the crops and an agreement screen possible.
+- Agreement with that engine flagged roughly a quarter of pages; inspection showed most flags came from blur defeating the second engine, not from transcript errors.
+- Roughly 5–8% of photos were blurred or cut off. Workers reading them sometimes inferred words from context; those pages were labelled separately and a short retake list replaced re-reading attempts.
+- A share of delegated workers declined whole-page transcription of the copyrighted text, and one run was stopped by an output filter. The uncovered pages kept their earlier layer and label.
+- Endnote parsing resolved most citations, including Op.cit./Ibid. chains; residual mismatches were frequently misprints in the book itself (a year differing in one digit), kept as labelled fuzzy matches rather than silently corrected.
+
+## Open-weight parsing model against a cloud vision model, 26 November 2026
+
+LlamaIndex's OCRia-1 (4B, Qwen3.5-based, English-tuned, run locally through llama.cpp with its own fixed prompt) was compared with Gemini 3 Flash under the literal contract. The comparison covered eleven pages: three Norwegian/Danish pages with manually verified gold, two 1939 table pages with accepted references, and six Arabic pages. The Arabic pages were three book scans, two textbook pages and one simulated phone photo. All scoring used whitespace- and hyphenation-normalised CER/WER on small samples.
+
+- 1939 antiqua: both models had 1.0% WER, equal to the best earlier engines.
+- Fraktur, 1805 and 1739: the cloud model had 0.9% and 3.0% WER, the local model 6.8% and 10.4%. The local model was still the best local engine tested so far. Its errors were long s read as f, and silent modernisation (*seenere* → *senere*, *kiende* → *kende*, *Boygder* → *bygder*).
+- Arabic: the local model produced plausible wrong words on clean scans, at roughly 7–10% WER against under 2% for the cloud model. On a low-resolution page it dropped a line and invented phrases. On a scribbled page it read the scribble as a "NOT THE FINAL VERSION" watermark. It kept Egyptian ى spelling, which the cloud model sometimes normalised to ي.
+- Occlusion: under a scribble, the cloud model filled a hidden verb with a word copied from the next line and gave no sign of doubt.
+- Tables: the local model returned clean HTML tables with ditto marks kept. Both models misread several tiny printed fractions, so stacked fractions need a pixel check whatever the engine.
+- Runaway output: the cloud model transcribed one Fraktur page correctly, then emitted whitespace to its 65k-token maximum. That took 200 s and cost about thirty normal pages.
+
 ## Earlier damaged-handwriting and literary cases
 
 A finite deterministic enhancement experiment helped reveal faint archival text, while another comparison located an omitted phrase. This supports selective examination of difficult residue, not routine filter/model permutations or generative restoration.

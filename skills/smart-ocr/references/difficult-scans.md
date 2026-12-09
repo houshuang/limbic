@@ -20,6 +20,10 @@ Create variants with deterministic image-processing tools, preserving parameters
 
 The original remains controlling. Variant-only readings are proposals until support survives comparison to it. Mark original-image illegibility honestly even when a variant suggests a likely interpretation. Do not treat a filter/model consensus as a restored archival fact.
 
+## When the user can take new photographs
+
+A new capture beats any enhancement. Keep the retake list short: include a page only when its running text is compromised (motion blur, out of focus, text cut off at the photo edge), not when only small print inside a reproduced facsimile is unclear. Give printed page, old image identifier and the defect, and say what a good capture shows (whole page, both margins, folio and running header). Rank candidates by the transcriber's located doubts and uncertainty marks, then confirm the top ones visually; a cut-off edge can look sharp to a blur metric.
+
 ## Tool availability and image size
 
 If deterministic processing tools are unavailable, inspect the original contextual crop with native vision and state remaining uncertainty. Do not make installation a prerequisite for a bounded reading. Never downscale a dense page solely by file-size cutoff without checking critical glyphs; crop/tile with enough context and overlap when necessary. Reconcile overlapping text so tiling neither duplicates nor drops lines.

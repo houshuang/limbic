@@ -32,6 +32,12 @@ tesseract page.png draft -l nor --psm 3 txt tsv
 
 Use a new output basename in the task's owned output directory. `nor` is an example, not a universal Scandinavian setting. Test actual language/script combinations on representative text. PSM 3 performs automatic layout; PSM 6 assumes a uniform block; PSM 7 assumes a single line; sparse-text modes do not establish reading order. Engine language-data availability and supported modes should be checked locally.
 
+Check a platform OCR engine's supported languages before relying on it, e.g. by asking the framework for its recognition languages. An engine without the source language can still return confident text with diacritics folded or substituted (for instance å/æ/ø read as à/a/o). Its line geometry and reading order may nevertheless be excellent: use it for layout, crop boxes and an independent completeness check rather than as the text.
+
+An empty OCR result with a zero exit status can be an input failure rather than a blank image: a sandbox may deny the engine read access to a system temporary directory, and only stderr says so. Write intermediates inside the task's own output directory and treat empty output on a nonblank page as an error. Line crops also need white margins and enough pixel height; tightly cropped or heavily downscaled strips can yield nothing.
+
+For phone photographs of a bound book, crop the fully visible page's text block from line geometry before any image reading: exclude lines touching the photo edge (facing-page slivers), keep a small margin, and split dense pages (notes, bibliography, small print) into overlapping halves so a reader that downsizes images keeps legible glyphs. Rotated photos change which axis to split.
+
 PSM 6 on a three-column page can produce nearly the same word count as PSM 3 while joining unrelated sentences. Prefer explicit column/region segmentation when needed. Geometry belongs to the exact processed image: map resize/crop/deskew transforms before overlaying boxes on the original; non-linear dewarp requires its own mapping.
 
 Test segmentation before replacing mostly good recognition. For a multicolumn page, compare explicit disjoint column crops with a full-page result. Preserve complete source regions, crop rectangles and transformed genuine boxes; never reuse a book-specific boundary without inspecting the new page. Heading classification is separate from word recognition. Use typography, spacing and source context rather than merely a short line or capitalization; a repaired heading does not verify every word.

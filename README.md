@@ -23,8 +23,16 @@ From this repository, create the enclosing-folder ZIP with:
 
 ```sh
 mkdir -p dist
-(cd skills && python3 -m zipfile -c ../dist/smart-ocr.zip smart-ocr)
+python3 -B -c "
+import zipfile, pathlib
+root = pathlib.Path('skills')
+with zipfile.ZipFile('dist/smart-ocr.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+    for p in sorted((root / 'smart-ocr').rglob('*')):
+        if p.is_file(): z.write(p, p.relative_to(root).as_posix())
+"
 ```
+
+Files only: `python3 -m zipfile -c` adds directory entries on Python 3.14, which the archive test rejects.
 
 Keep bytecode, private inputs and generated reports out of the skill folder. A `.skill` distribution is the same ZIP format with a different extension. Validate frontmatter with the relevant skill-creator validator before distribution, then rerun checks with the archive present. `VALIDATION.md` records the shipped candidate and its limits.
 

@@ -21,3 +21,7 @@ Local installation: `~/.agents/skills/smart-ocr` and `~/.claude/skills/smart-ocr
 These checks validate packaging and helper behavior, not OCR accuracy. The previous nine-page experiment remains bounded diagnostic evidence; it has no certified CER/WER. No recognition or provider calls were made during this portability work.
 
 Cloud ChatGPT/Claude account upload, scanning, activation and end-to-end invocation have not been performed. Filesystem installation does not imply cloud synchronization. Product availability is subject to account/workspace settings. Native vision and tool-backed paths are explicitly supported by the instructions, but were not newly benchmarked across each product runtime.
+
+## Update — 18 October 2026
+
+Added bounded lessons from a phone-photographed book (platform-engine language coverage, silent empty Tesseract output, geometry crops, independent-engine agreement screen, delegated copyrighted batches, minimal retake lists) to `SKILL.md` and four references. Six focused tests: passed against a rebuilt archive (9 files; SHA-256 `cfa737dd26d8af3a9efc863a5f77a229e0745f0bbbeaa7a028814b7e0d8a024d`, 20823 bytes; `.skill` identical). Portability grep found no project paths or model names. Skill-creator validators and cloud upload were not rerun.
