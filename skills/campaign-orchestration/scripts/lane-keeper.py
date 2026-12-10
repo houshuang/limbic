@@ -75,7 +75,8 @@ Optional config keys:
       new events are mailed in one batch at most once per gap
   "released_unintegrated": {"hours": 6, "lookback_days": 3, "main_ref": "main"}   (false turns it off)
       RELEASED-UNINTEGRATED (actionable, under the keeper dir) once per lane and branch head: a ~/.agents/lanes row of
-      this repo with "released": true, no integration record, whose branch is not on main that long after release
+      this repo in "state": "ready" (older rows: "released": true), no integration record, whose branch is not on main
+      that long after release
   "detach": ["systemd-run", "--scope", "--quiet", "--collect"]
       prefix for every command the keeper starts, so lanes leave a systemd timer's cgroup instead of dying with it
 Runaway checks (each tick; events are reported once per process, under the keeper dir — ack it to clear them):
@@ -671,8 +672,17 @@ class Keeper:
     INTEGRATED_KEYS = ('integrated_commit', 'integrated_utc', 'integration_receipt', 'bundle_commit', 'removed_utc')
     CLOSED_STATUS = re.compile(r'removed|merged|reconciled|historical|archived|superseded|abandoned|closed|complete', re.I)
 
+    LANE_STATES = ('working', 'ready', 'held', 'landed', 'archived')
+
+    def lane_released(self, row):
+        """A lifecycle "state" wins; rows without one carry the older "released" flag."""
+        state = row.get('state')
+        if isinstance(state, str) and state in self.LANE_STATES:
+            return state == 'ready'
+        return row.get('released') is True and not row.get('hold')
+
     def released_unintegrated(self):
-        """RELEASED-UNINTEGRATED once per lane and head: a registry row of this repo marked released, with no integration
+        """RELEASED-UNINTEGRATED once per lane and head: a released registry row of this repo, with no integration
         record, whose branch head is not on main `hours` (6) after release. 18–19 Nov: for1739-fornbref waited a night
         unnoticed. Rows older than lookback_days (3) are history; each row's git check runs at most hourly."""
         cfg = self.cfg.get('released_unintegrated', {})
@@ -703,7 +713,7 @@ class Keeper:
                 row = json.loads(f.read_text())
             except (OSError, ValueError):
                 continue
-            if (not isinstance(row, dict) or row.get('released') is not True or any(row.get(k) for k in self.INTEGRATED_KEYS)
+            if (not isinstance(row, dict) or not self.lane_released(row) or any(row.get(k) for k in self.INTEGRATED_KEYS)
                     or self.CLOSED_STATUS.search(str(row.get('status') or ''))):
                 continue
             root, path, branch = row.get('shared_root'), row.get('path'), row.get('branch')

@@ -162,6 +162,24 @@ class ReleasedUnintegratedTest(unittest.TestCase):
         self.K.released_unintegrated()
         self.assertEqual([e['name'] for e in self.K.st['events'].values()], ['waiting'])
 
+    def test_state_field_decides_release(self):
+        """thin_lane release writes "state": "ready" and no "released" flag (lane_state.py)."""
+        reg = self.setup_repo()
+        for f in reg.glob('*.json'):
+            f.unlink()
+        rows = {
+            'ready': {'state': 'ready'},
+            'working': {'state': 'working'},
+            'held': {'state': 'held'},
+            'reopened': {'state': 'working', 'released': True},
+        }
+        for name, row in rows.items():
+            f = reg / f'{name}.json'
+            f.write_text(json.dumps({'lane': name, 'branch': 'sh/waiting', 'shared_root': str(self.K.repo), **row}))
+            os.utime(f, (self.t - 7 * 3600, self.t - 7 * 3600))
+        self.K.released_unintegrated()
+        self.assertEqual([e['name'] for e in self.K.st['events'].values()], ['ready'])
+
     def test_young_release_is_not_reported(self):
         reg = self.setup_repo()
         os.utime(reg / 'waiting.json', (self.t - 3600, self.t - 3600))
