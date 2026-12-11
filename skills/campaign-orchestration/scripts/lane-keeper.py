@@ -1253,40 +1253,46 @@ class Keeper:
 
     def freeze_state(self):
         """keeper/FREEZE pauses headless coordinator starts and IDLE-CAPACITY while an interactive captain or explicit freeze owns the repo."""
-        try:
-            F = json.loads((self.k / 'FREEZE').read_text())
-            if not isinstance(F.get('owner'), str) or not F['owner'].strip():
-                return None
+        with open(self.k / 'freeze.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
             try:
-                raw_lease = json.loads((self.k / 'LEASE').read_text())
-            except (OSError, ValueError):
-                raw_lease = {}
-            if not isinstance(raw_lease, dict):
-                raw_lease = {}
-            matching = raw_lease.get('owner') == F['owner']
-            lease_until = float(raw_lease['until']) if matching else float(F.get('captain_lease_until', 0))
-            if lease_until:
-                # A captain baton follows its lease, not the original freeze
-                # timer. Keep a live renewed captain; recover a stalled one even
-                # when its process still exists or its freeze lasts six hours.
-                if matching and lease_until > now() and alive(self.k / 'LEASE', raw_lease.get('pid')):
-                    return {**F, 'until': max(float(F['until']), lease_until)}
-                activity = max(lease_until, mtime(self.k / 'FREEZE'))
-                commit = subprocess.run(['git', '-C', str(self.repo), 'log', '-1', '--format=%ct'],
-                                        capture_output=True, text=True, timeout=5)
-                if commit.returncode == 0:
-                    activity = max(activity, float(commit.stdout.strip() or 0))
-                sid = F.get('session')
-                if sid:
-                    try:
-                        registration = json.loads((REG / (sid + '.json')).read_text())
-                        activity = max(activity, transcript_activity(registration.get('transcript', '')))
-                    except (OSError, ValueError):
-                        pass
-                return {**F, 'until': activity + 3600} if now() < activity + 3600 else None
-            return F if float(F['until']) > now() else None
-        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
-            return None
+                F = json.loads((self.k / 'FREEZE').read_text())
+                if F.get('ended') or not isinstance(F.get('owner'), str) or not F['owner'].strip():
+                    return None
+                try:
+                    raw_lease = json.loads((self.k / 'LEASE').read_text())
+                except (OSError, ValueError):
+                    raw_lease = {}
+                if not isinstance(raw_lease, dict):
+                    raw_lease = {}
+                matching = raw_lease.get('owner') == F['owner']
+                lease_until = float(raw_lease['until']) if matching else float(F.get('captain_lease_until', 0))
+                if lease_until:
+                    # A captain baton follows its lease, not the original freeze
+                    # timer. Keep a live renewed captain; recover a stalled one even
+                    # when its process still exists or its freeze lasts six hours.
+                    if matching and lease_until > now() and alive(self.k / 'LEASE', raw_lease.get('pid')):
+                        return {**F, 'until': max(float(F['until']), lease_until)}
+                    activity = max(lease_until, mtime(self.k / 'FREEZE'))
+                    commit = subprocess.run(['git', '-C', str(self.repo), 'log', '-1', '--format=%ct'],
+                                            capture_output=True, text=True, timeout=5)
+                    if commit.returncode == 0:
+                        activity = max(activity, float(commit.stdout.strip() or 0))
+                    sid = F.get('session')
+                    if sid:
+                        try:
+                            registration = json.loads((REG / (sid + '.json')).read_text())
+                            activity = max(activity, transcript_activity(registration.get('transcript', '')))
+                        except (OSError, ValueError):
+                            pass
+                    if now() < activity + 3600:
+                        return {**F, 'until': activity + 3600}
+                    # Lapse is final: later commits/turns cannot revive this baton.
+                    (self.k / 'FREEZE').write_text(json.dumps({**F, 'ended': True}) + '\n')
+                    return None
+                return F if float(F['until']) > now() else None
+            except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+                return None
 
     def set_freeze(self, owner, minutes, note=''):
         owner = (owner or '').strip()
@@ -1297,11 +1303,15 @@ class Keeper:
         if lease and lease.get('owner') == owner:
             F['captain_lease_until'] = lease['until']
             F['session'] = os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('CLAUDE_SESSION_ID') or os.environ.get('CODEX_THREAD_ID')
-        (self.k / 'FREEZE').write_text(json.dumps(F) + '\n')
+        with open(self.k / 'freeze.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            (self.k / 'FREEZE').write_text(json.dumps(F) + '\n')
         self.log(f'FREEZE by {owner} for {minutes:g} min{": " + note if note else ""}')
 
     def clear_freeze(self):
-        (self.k / 'FREEZE').unlink(missing_ok=True)
+        with open(self.k / 'freeze.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            (self.k / 'FREEZE').unlink(missing_ok=True)
         self.st.setdefault('capacity', {}).pop('freeze_held', None)
         self.st['events'].pop('capacity-held|freeze', None)
         self.log('FREEZE cleared')

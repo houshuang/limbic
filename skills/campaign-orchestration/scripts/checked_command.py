@@ -48,10 +48,13 @@ def prepare(argv):
         raise ValueError('driver command is empty')
     shell = Path(argv[0]).name
     if shell in ('bash', 'zsh', 'sh'):
-        refuse_process_wait(shell_source(argv))
-        # An unhandled refusal must survive trailing logging and pipelines.
-        flags = ['-e'] + (['-o', 'pipefail'] if shell != 'sh' else [])
-        argv[1:1] = flags
+        source = shell_source(argv)
+        refuse_process_wait(source)
+        # Drivers that inspect statuses must reach their own failure reporting.
+        # Otherwise an unhandled refusal must survive trailing logging/pipelines.
+        if '$?' not in source and 'PIPESTATUS' not in source:
+            flags = ['-e'] + (['-o', 'pipefail'] if shell != 'sh' else [])
+            argv[1:1] = flags
     return argv
 
 

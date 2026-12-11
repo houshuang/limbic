@@ -133,6 +133,31 @@ class KeeperDailyCapAndFreezeTest(unittest.TestCase):
                 mock.patch.object(self.lk, 'alive', return_value=True):
             self.assertIsNone(K.freeze_state())
 
+    def test_lapsed_captain_freeze_does_not_return_after_later_activity(self):
+        # 11 Dec review: unrelated main commits revived a captain's ended freeze.
+        K = self.lk.Keeper(self.cfg)
+        start = self.lk.now()
+        with mock.patch.dict('os.environ', {'CLAUDE_CODE_SESSION_ID': 'captain-session'}):
+            K.set_lease('captain', 1)
+            K.set_freeze('captain', 1)
+        (K.k / 'LEASE').write_text('{}')  # captain released its lease
+        commit = subprocess.CompletedProcess([], 0, stdout=str(start))
+        with mock.patch.object(self.lk.subprocess, 'run', return_value=commit), \
+                mock.patch.object(self.lk, 'now', return_value=start + 3 * 3600):
+            self.assertIsNone(K.freeze_state())
+        later = start + 48 * 3600
+        commit.stdout = str(later - 360)
+        reg = self.root / 'registrations'; reg.mkdir()
+        (reg / 'captain-session.json').write_text(json.dumps({'transcript': 'later-turns'}))
+        with mock.patch.object(self.lk.subprocess, 'run', return_value=commit), \
+                mock.patch.object(self.lk, 'REG', reg), \
+                mock.patch.object(self.lk, 'transcript_activity', return_value=later - 60), \
+                mock.patch.object(self.lk, 'now', return_value=later):
+            self.assertIsNone(K.freeze_state())
+            # A deliberately new freeze remains available after the old one ends.
+            K.set_freeze('new-captain', 30)
+            self.assertEqual(K.freeze_state()['owner'], 'new-captain')
+
     def test_captain_recent_turn_extends_grace_after_lease_lapses(self):
         K = self.lk.Keeper(self.cfg)
         with mock.patch.dict('os.environ', {'CLAUDE_CODE_SESSION_ID': 'captain-session'}):

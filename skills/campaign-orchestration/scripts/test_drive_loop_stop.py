@@ -72,6 +72,25 @@ class DriveLoopStop(unittest.TestCase):
         command = json.loads((self.lane / 'driver.cmd').read_text())['args']
         self.assertNotIn(str(S / 'checked_command.py'), command)
 
+    def test_failure_handling_driver_records_result_and_original_exit_status(self):
+        # 11 Dec review: injected errexit killed status=$? drivers before RESULT.md.
+        for name, commands in (
+                ('status', "bash -c 'exit 3'\nstatus=$?\n"),
+                ('pipeline', "bash -c 'exit 3' | cat\nstatus=${PIPESTATUS[0]}\n")):
+            with self.subTest(handler=name):
+                job = self.lane / name; job.mkdir()
+                script = job / 'run.sh'
+                result_file = job / 'RESULT.md'
+                script.write_text(commands + 'echo "$status" > "$1"\nexit "$status"\n')
+                result = subprocess.run(['/bin/bash', str(S / 'drive-loop.sh'), '--once', str(job),
+                                         self.marker, '30', '--', 'bash', str(script), str(result_file)],
+                                        capture_output=True, text=True, timeout=20,
+                                        env={**os.environ, 'SLEEPSAFE': str(SAFE)})
+                self.assertTrue(result_file.exists(), result.stdout + result.stderr)
+                self.assertEqual(result_file.read_text().strip(), '3')
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertEqual((job / 'DRIVER-EXIT').read_text().strip(), '3')
+
     def test_self_matching_wait_refused_before_driver_claim(self):
         result = subprocess.run(['/bin/bash', str(S / 'drive-loop.sh'), '--once', str(self.lane),
                                  self.marker, '30', '--', 'bash', '-c',
