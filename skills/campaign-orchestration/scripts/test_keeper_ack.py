@@ -41,6 +41,13 @@ class WorkerAck(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertFalse((self.worker / 'HANDLED').exists())
 
+    def test_queue_root_with_an_old_handoff_note_can_be_acknowledged(self):
+        # IDLE-CAPACITY is filed against the folder holding QUEUE.md, which is not a worker.
+        (self.worker / 'QUEUE.md').write_text('# Queue\n')
+        result = self.ack()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.worker / 'HANDLED').exists())
+
     def test_retirement_with_reason_and_completed_work_can_be_acknowledged(self):
         (self.worker / 'RETIRED').write_text('Coordinator committed the work; no continuation remains.\n')
         self.assertEqual(self.ack().returncode, 0)

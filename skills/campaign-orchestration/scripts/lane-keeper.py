@@ -2124,7 +2124,8 @@ def worker_ack_refusal(folder):
     import time
     d = Path(folder)
     handoffs = list(d.glob('HANDOFF*.md'))
-    if not handoffs or (d / 'DONE.md').exists():
+    # The campaign root holds QUEUE.md and receives queue events; notes there are not a worker's handoff.
+    if not handoffs or (d / 'DONE.md').exists() or (d / 'QUEUE.md').is_file():
         return None
     latest = max(p.stat().st_mtime for p in handoffs)
     retired = d / 'RETIRED'
