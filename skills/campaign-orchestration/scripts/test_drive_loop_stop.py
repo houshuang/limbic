@@ -58,6 +58,29 @@ class DriveLoopStop(unittest.TestCase):
             time.sleep(0.3)
         return running(self.marker)
 
+    def test_masked_shell_refusal_is_recorded_as_failure(self):
+        # 11 Dec: a trailing echo hid a failed integration check for 5.5 hours.
+        result = subprocess.run(['/bin/bash', str(S / 'drive-loop.sh'), '--once', str(self.lane),
+                                 self.marker, '30', '--', 'bash', '-c', 'false; echo masked-success'],
+                                capture_output=True, text=True, timeout=20,
+                                env={**os.environ, 'SLEEPSAFE': str(SAFE)})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual((self.lane / 'DRIVER-EXIT').read_text().strip(), '1')
+        self.assertTrue((self.lane / 'DRIVER-FAILED.md').exists())
+        self.assertNotIn('masked-success', result.stdout)
+        import json
+        command = json.loads((self.lane / 'driver.cmd').read_text())['args']
+        self.assertNotIn(str(S / 'checked_command.py'), command)
+
+    def test_self_matching_wait_refused_before_driver_claim(self):
+        result = subprocess.run(['/bin/bash', str(S / 'drive-loop.sh'), '--once', str(self.lane),
+                                 self.marker, '30', '--', 'bash', '-c',
+                                 'until ! pgrep -f target; do sleep 2; done'],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 65, result.stdout + result.stderr)
+        self.assertIn('pgrep', result.stderr)
+        self.assertFalse((self.lane / 'driver.pid').exists())
+
     def test_term_to_drive_loop_ends_grandchild_in_its_own_session(self):
         proc = self.start()
         proc.send_signal(signal.SIGTERM)

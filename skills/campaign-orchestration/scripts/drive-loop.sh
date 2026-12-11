@@ -24,6 +24,9 @@
 scripts=$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve().parent)' "${BASH_SOURCE[0]}")
 once=0; [[ $1 == --once ]] && { once=1; shift; }
 S=$(cd "$1" && pwd -P) || exit 2; name=$2; limit=$3; shift 3; [[ $1 == -- ]] && shift
+# Refuse self-matching waits before claiming a driver; preserve shell failures
+# even when its last command only prints a completion line.
+driver_argv=$(python3 "$scripts/checked_command.py" --prepare "$@") || exit $?
 prepared=$(python3 "$scripts/launch_environment.py" "$S") || exit $?
 eval "$prepared"
 SLEEPSAFE=${SLEEPSAFE:-$HOME/.agents/bin/sleepsafe.py}
@@ -38,6 +41,7 @@ echo $$ > "$S/driver.pid"
 python3 -c 'import json, os, sys; print(json.dumps({"cwd": os.getcwd(), "args": sys.argv[1:]}))' \
   $([[ $once == 1 ]] && echo --once) "$S" "$name" "$limit" -- "$@" > "$S/driver.cmd"
 python3 "$scripts/deliverables.py" archive "$S"
+eval "set -- $driver_argv"
 child=
 stop_child() {   # TERM the running attempt (it stops its own tree), KILL it if it has not ended in DRIVE_LOOP_STOP_GRACE s
   [[ -n $child ]] && kill -0 "$child" 2>/dev/null || return 0

@@ -115,6 +115,50 @@ class KeeperDailyCapAndFreezeTest(unittest.TestCase):
             K.maybe_start_coordinator()
         self.assertEqual(K.st['coordinator']['starts'], 1)
 
+    def test_freeze_lapse_does_not_admit_coordinator_over_live_captain(self):
+        # 10 Dec: the captain lease was live when its shorter freeze lapsed.
+        K = self.lk.Keeper(self.cfg)
+        K.set_lease('captain', 30)
+        K.set_freeze('captain', 1)
+        with mock.patch.object(self.lk, 'now', return_value=self.lk.now() + 120), \
+                mock.patch.object(self.lk, 'alive', return_value=True):
+            self.assertIsNotNone(K.freeze_state())
+
+    def test_long_freeze_releases_stalled_captain_after_lease_and_grace(self):
+        # 11 Dec: a six-hour freeze hid a failed task after the lease lapsed.
+        K = self.lk.Keeper(self.cfg)
+        K.set_lease('captain', 1)
+        K.set_freeze('captain', 360)
+        with mock.patch.object(self.lk, 'now', return_value=self.lk.now() + 7200), \
+                mock.patch.object(self.lk, 'alive', return_value=True):
+            self.assertIsNone(K.freeze_state())
+
+    def test_captain_recent_turn_extends_grace_after_lease_lapses(self):
+        K = self.lk.Keeper(self.cfg)
+        with mock.patch.dict('os.environ', {'CLAUDE_CODE_SESSION_ID': 'captain-session'}):
+            K.set_lease('captain', 1)
+            K.set_freeze('captain', 360)
+        reg = self.root / 'registrations'; reg.mkdir()
+        future = self.lk.now() + 7200
+        transcript = self.root / 'captain.jsonl'
+        transcript.write_text(json.dumps({'type': 'assistant', 'timestamp':
+            self.lk.dt.datetime.fromtimestamp(future - 60, self.lk.dt.timezone.utc).isoformat(),
+            'message': {'content': []}}) + '\n')
+        (reg / 'captain-session.json').write_text(json.dumps({'transcript': str(transcript)}))
+        with mock.patch.object(self.lk, 'REG', reg), \
+                mock.patch.object(self.lk, 'now', return_value=future):
+            self.assertIsNotNone(K.freeze_state())
+
+    def test_other_lease_does_not_extend_freeze_and_explicit_hold_stays_timed(self):
+        K = self.lk.Keeper(self.cfg)
+        K.set_freeze('explicit-maintenance', 360)
+        K.set_lease('other', 30)
+        with mock.patch.object(self.lk, 'now', return_value=self.lk.now() + 7200):
+            self.assertIsNotNone(K.freeze_state())
+        K.set_freeze('short', 1)
+        with mock.patch.object(self.lk, 'now', return_value=self.lk.now() + 120):
+            self.assertIsNone(K.freeze_state())
+
     def test_freeze_expiry_and_validation(self):
         K = self.lk.Keeper(self.cfg)
         with self.assertRaises(ValueError):
