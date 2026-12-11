@@ -2116,6 +2116,38 @@ def remote_ack_lanes(events):
     return sorted({e['lane'] for k, e in events.items() if k.startswith('remote|') and e.get('kind') != 'REMOTE-STALE'})
 
 
+def worker_ack_refusal(folder):
+    """Self-contained so remote ack uses this exact guard before writing HANDLED."""
+    import os
+    from pathlib import Path
+    import subprocess
+    import time
+    d = Path(folder)
+    handoffs = list(d.glob('HANDOFF*.md'))
+    if not handoffs or (d / 'DONE.md').exists():
+        return None
+    latest = max(p.stat().st_mtime for p in handoffs)
+    retired = d / 'RETIRED'
+    if retired.is_file() and retired.read_text().strip() and retired.stat().st_mtime >= latest:
+        return None
+    # A stale/dead pid or an older running session is not a relaunch.
+    for marker in [d / 'pid', d / 'driver.pid', *d.glob('*/driver.pid'), *d.glob('jobs/*/driver.pid')]:
+        try:
+            written = marker.stat().st_mtime
+            pid = int(marker.read_text().strip())
+            if written <= latest or pid <= 1:
+                continue
+            os.kill(pid, 0)
+            raw = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True).stdout
+            started = time.mktime(time.strptime(' '.join(raw.split()), '%a %b %d %H:%M:%S %Y'))
+            if started <= written + 5:
+                return None
+        except (OSError, ValueError):
+            continue
+    return ('ack refused: worker has HANDOFF.md and no DONE.md; write RETIRED with the retirement reason '
+            'after the handoff, or relaunch the worker/driver before ack')
+
+
 def ack_command(lane):
     return f'python3 {shlex.quote(str(SCRIPTS / "lane-keeper.py"))} ack {shlex.quote(lane)} "<what you did>"'
 
@@ -2137,11 +2169,25 @@ def main():
             args.remove('--local-only')
         host, sep, rpath = args[0].partition(':')
         if sep and rpath.startswith('/') and '/' not in host:
-            note = shlex.quote(f'{stamp()} {" ".join(args[1:])}')
-            r = subprocess.run([*SSH, host, f'd={shlex.quote(rpath)}; [ -d "$d" ] && printf "%s\\n" {note} > "$d/HANDLED"'])
+            import inspect
+            program = inspect.getsource(worker_ack_refusal) + r"""
+import sys
+from pathlib import Path
+reason = worker_ack_refusal(sys.argv[1])
+if reason:
+    print(reason)
+    sys.exit(2)
+(Path(sys.argv[1]) / 'HANDLED').write_text(sys.argv[2] + '\n')
+"""
+            # Forward the same guard; a raw ssh write would bypass the local refusal.
+            command = shlex.join(['python3', '-c', program, rpath, f'{stamp()} {" ".join(args[1:])}'])
+            r = subprocess.run([*SSH, host, command])
             print(f'acked {host}:{Path(rpath).name}' if r.returncode == 0 else f'ack failed on {host} (exit {r.returncode})')
             sys.exit(r.returncode)
         d = Path(args[0]).resolve()
+        if reason := worker_ack_refusal(d):
+            print(reason)
+            sys.exit(2)
         try:
             mirrored = json.loads((d / 'state.json').read_text()).get('events', {})
         except (OSError, ValueError):
