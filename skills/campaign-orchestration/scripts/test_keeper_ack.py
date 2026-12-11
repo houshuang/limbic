@@ -68,6 +68,18 @@ class WorkerAck(unittest.TestCase):
         os.utime(pid, (old - 1, old - 1))
         self.assertEqual(self.ack().returncode, 2)
 
+    def test_driver_started_before_the_handoff_is_still_a_continuation(self):
+        job = self.worker / 'job'
+        job.mkdir()
+        marker = job / 'driver.pid'
+        marker.write_text(str(os.getpid()))
+        later = time.time() + 60
+        os.utime(self.worker / 'HANDOFF.md', (later, later))
+        self.assertEqual(self.ack().returncode, 0)
+        self.assertEqual(self.ack(remote=True).returncode, 0)
+        marker.write_text('99999999')
+        self.assertEqual(self.ack().returncode, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -2135,7 +2135,8 @@ def worker_ack_refusal(folder):
         try:
             written = marker.stat().st_mtime
             pid = int(marker.read_text().strip())
-            if written <= latest or pid <= 1:
+            # A worker starts its detached job before writing the handoff, so a live driver counts at any age.
+            if pid <= 1 or (marker.name != 'driver.pid' and written <= latest):
                 continue
             os.kill(pid, 0)
             raw = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True).stdout
