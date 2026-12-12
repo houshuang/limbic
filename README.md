@@ -368,3 +368,5 @@ gets adopted exactly where it is **one import and one call**, and not otherwise.
 ## License
 
 MIT
+
+See [Scholarly evidence](docs/scholarly-evidence.md) for traceable commentary and edition comparison.

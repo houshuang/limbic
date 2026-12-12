@@ -35,3 +35,5 @@ project uses:
 pip install git+https://github.com/houshuang/limbic.git
 ```
 - `campaign-orchestration` — multi-lane data campaigns with long-running worker sessions: event-driven watcher, resume, stop rules, rate limits, incident log.
+
+[Scholarly commentary](scholarly-commentary/SKILL.md) compares editions and documents sources for interpretive claims.

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Use the checkout that supplies this skill, including an isolated Git worktree.
+set -eu
+here=$(CDPATH= cd -P "$(dirname "$0")/../../.." && pwd)
+if [ -d "$here/limbic/evidence" ]; then
+    export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+fi
+if [ -x "$here/.venv/bin/python" ]; then
+    exec "$here/.venv/bin/python" "$@"
+elif [ -x "$HOME/src/limbic/.venv/bin/python" ]; then
+    exec "$HOME/src/limbic/.venv/bin/python" "$@"
+fi
+exec python3 "$@"

@@ -1,0 +1,26 @@
+---
+name: scholarly-commentary
+description: Build or audit passage-led scholarly readers, compare textual editions, trace competing interpretations to primary and secondary sources, or plan comprehensive commentary research.
+---
+
+# Scholarly commentary
+
+Start with the existing reader, source register and open assignments. Preserve the reader's language, stable passage IDs, access restrictions and original files. Use the Limbic environment and its docs/scholarly-evidence.md for the data contract. Keep private scans, extracts and generated readers outside version control.
+
+Use [scripts/evidence-python](scripts/evidence-python) as the Python interpreter when the skill comes from a separate Limbic worktree. It selects the matching evidence package without changing the global environment.
+
+## Establish the corpus
+
+Distinguish work, revision, printed edition, digital copy and scan. Search citations in both directions, bibliographies, critical editions, dissertations, articles and substantial chapters. Record queries, date, scope and reasons for exclusions. Keep denied, missing and unexamined items visible. Use the national-library skill for NB metadata and smart-ocr for page recovery. Bind text to images and save changes separately. Validate the inventory with `python -m limbic.evidence inventory.json`.
+
+## Map passages
+
+Start with a known interpretive dispute and one control. Give each passage, term, scene, motif and whole-work question an ID independent of pagination. Keep speakers and exact text per witness. Use `parallels` and `find_segments` for candidates. Inspect context for repeated choruses, moved speeches, renamings, insertions, omissions, splits and merges. Record reviewed links separately. An unmatched passage stays unresolved until checked. Evaluate recall on a hand-selected set and sample unmatched pages.
+
+## Read and challenge
+
+Anchor the critic's words separately from the text being interpreted. State whose reading it is, who reports it, which edition it concerns, and what could disconfirm it. Mark paraphrase and quotation distinctly. Follow citations back to originals and group dependent witnesses. Preserve earlier assessments when a new source changes the reading. Compare proposition, scope, date and edition before alleging contradiction. Keep agreement, qualification, different emphases and unresolved tensions visible. Verify decisive wording against the image. For large jobs use campaign-orchestration to reserve distinct source or passage spans and reuse the cached extracts.
+
+## Deliver and maintain
+
+Generate a navigable introduction and annotations from structured records. Link both ways between the poem, competing readings, critic pages and facsimiles. Show mediation, uncertainty, coverage by stage and remaining tasks. Validate the graph, reopen changed dependencies with `python -m limbic.evidence old.json new.json`, then test both directions of representative citations. Never infer completeness from page or candidate counts.

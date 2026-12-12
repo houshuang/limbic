@@ -439,3 +439,9 @@ with its measured cost.
 ## Disk and memory gate for job scripts
 
 Do not write a disk or swap number into a job script or brief. Call `python3 scripts/limits.py check` (exit 0 = room) or `from limits import room`; it reads `/Users/stian/src/skard-state/limits.json` on every call, so a changed limit reaches running jobs without a restart. launch.sh quotes the same file to workers. Do not gate on free swap: macOS grows swap in file steps; the signal is `kern.memorystatus_vm_pressure_level`.
+
+## Historical and commentary campaigns
+
+For archival evidence, commentary or edition comparisons, use the scholarly-commentary skill (its scripts/evidence-python launcher selects the matching version) and `python -m limbic.evidence BOOK.json` before assigning work. Give the inventory owner one row for every expected scan, including missing ones. Keep an acquisition queue by edition and an independent reading queue by passage. Reserve each job once by stage, source fingerprint and span. Reuse OCR across questions. Group dependent reports by the original source family. An independent reader checks the image without the proposed reading. Record rejected and ambiguous candidates too.
+
+At integration run `python -m limbic.evidence BEFORE.json AFTER.json`. Reopen affected anchors, readings and alignments when a source changes. Check page totals, unresolved citations and inaccessible sources independently. A completed capture queue cannot close a reading campaign. Keep restricted material local and give workers only the relevant authorized excerpts.

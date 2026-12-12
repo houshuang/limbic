@@ -1,0 +1,4 @@
+interface:
+  display_name: "Scholarly Commentary"
+  short_description: "Compare editions and trace readings to sources"
+  default_prompt: "Use $scholarly-commentary to build a passage-led reader with traceable evidence."
