@@ -40,3 +40,11 @@ Regenerate derived views on any graph hash change, including custom fields.
 No rights are granted by the software. Honor the most restrictive contributing source.
 
 common_span(left_id, left, right_id, right) returns exact offsets for the longest shared word run, preserving each edition’s punctuation. Review these candidates individually. Correspondence of a sample says nothing about the rest of a scene.
+
+## Campaign checks
+
+Import from `limbic.evidence.checks`. Use `reconcile(expected, returned, decisions)` with job ID sequences and (ID, disposition) pairs. Include distinct IDs for independent reads. Missing, duplicate and unexpected IDs are reported even when totals agree. "Resolved" means exactly one disposition, including holds. Only the disposition breakdown shows what passed.
+
+`number_disputes(left, right, left_printed=..., right_printed=...)` returns ordered digit differences and original offsets. Omit a printed label if uncertain. A supplied folio is ignored only when alone at a boundary. `matching_context(left, right, change)` prioritizes substitutions sharing adjacent words. These are review aids. Never infer which witness is right from the score or silently merge numbers across editions.
+
+`relocate(span, before, after)` replays the original hash and quote. If the page changed, a unique occurrence in both texts gets a fresh candidate without the old image review. Missing and repeated quotes need inspection. Keep the old span and separately record the new decision.

@@ -24,3 +24,5 @@ Anchor the critic's words separately from the text being interpreted. State whos
 ## Deliver and maintain
 
 Generate a navigable introduction and annotations from structured records. Link both ways between the poem, competing readings, critic pages and facsimiles. Show mediation, uncertainty, coverage by stage and remaining tasks. Validate the graph, reopen changed dependencies with `python -m limbic.evidence old.json new.json`, then test both directions of representative citations. Never infer completeness from page or candidate counts.
+
+When revising OCR, use `limbic.evidence.checks.relocate` for changed anchors. Recheck repeated phrases in context. Run `number_disputes` across paired readings before relying on dates, page references or quantities. Use `matching_context` for triage and inspect decisive differences in both facsimiles. Another printing may preserve a genuine variant even when nearly every surrounding word agrees.
