@@ -59,3 +59,13 @@ Keep a correction record: location, before and after, evidence, remaining doubt.
 Return the text or files, the scope you checked, and a short list of unresolved readings with page and position. For a batch, account for every page: done, failed, skipped for budget, unreadable. Report the route and its cost. Do not call a partial transcript complete, and do not present tests of the tools as accuracy. Ask the user to judge an image only when a reading matters and you could not settle it; show the span in context and let them confirm, flag or correct it without retyping.
 
 For model comparisons, reference building and batch economics, read [evaluation and cost](references/evaluation-cost.md); for PDF layers, columns and local OCR engines, [extraction and layout](references/extraction-layout.md).
+
+## Hand off pages for research
+
+For a traceable corpus, run `python3 scripts/export_pages.py inventory.json OCR_DIR pages.json` after OCR. Keep both JSON files outside OCR_DIR. Use the acquisition order and original image hashes. Example inventory (compute the real SHA-256 before use)
+
+```json
+{"id":"vol-1","work":"work-A","edition":"1890","family":"vol-1","access":"private","uri":"urn:example:vol-1","expected":2,"pages":[{"scan":1,"stem":"0001","printed":"i","canvas":"canvas-1","image_sha256":"...","corrections":[]},{"scan":2,"failure":"missing capture"}]}
+```
+
+Include viewer URLs, crop bounds and correction evidence when known. Use one unique filename stem per image. The exporter rejects image mismatches, retains uncertain spans, and exits 1 after writing a manifest with gaps. Null confidence means unknown. Keep raw OCR immutable and carry later corrections as separate versions. A successful transcription does not certify proofreading. Feed the manifest to Limbic evidence or the commentary workflow.
