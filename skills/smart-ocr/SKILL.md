@@ -69,3 +69,5 @@ For a traceable corpus, run `python3 scripts/export_pages.py inventory.json OCR_
 ```
 
 Include viewer URLs, crop bounds and correction evidence when known. Use one unique filename stem per image. The exporter rejects image mismatches, retains uncertain spans, and exits 1 after writing a manifest with gaps. Null confidence means unknown. Keep raw OCR immutable and carry later corrections as separate versions. A successful transcription does not certify proofreading. Feed the manifest to Limbic evidence or the commentary workflow.
+
+Check cited numbers independently. A word-only similarity measure can score two different dates as identical. Where Limbic is available use `limbic.evidence.checks.number_disputes` on paired readings. Inspect the target image for disputed dates, figures, section numbers and references. A later printing can differ legitimately. Keep alternate readings separate and check existing quotation locations after corrections.
