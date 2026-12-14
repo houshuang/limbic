@@ -9,6 +9,29 @@ Start with the existing reader, source register and open assignments. Preserve t
 
 Use [scripts/evidence-python](scripts/evidence-python) as the Python interpreter when the skill comes from a separate Limbic worktree. It selects the matching evidence package without changing the global environment.
 
+## Use what exists before writing a builder
+
+Each row was built and tested in one project; the Wergeland reader (Dec 2026) rewrote five of them
+because it did not look. Read the named file before writing the same thing. Paths are under `~/src`.
+
+| Need | Where it already exists |
+|---|---|
+| NB item to per-edition inventory, ALTO lines, page images | national-library skill, `scripts/nb_inventory.py` |
+| Page text from scans | smart-ocr skill (`smart_ocr.py`, then `export_pages.py`) |
+| Anchors, claims, relations, change report, source dispositions | `limbic.evidence` (this skill) |
+| Frozen witnesses with hashes and a `check` command | `aurispa/peer-gynt/src/source_freeze.py` |
+| Line ledger with image-verified status; reversible corrections bound to a source hash | `aurispa/peer-gynt/work/TRANSCRIPTION-PROTOCOL.md`, `src/apply_source_bound_corrections.py` |
+| Two versions aligned unit by unit, with speakers; audits by length ratio and speaker mapping | `aurispa/peer-gynt/src/audit_alignment_crosschecks.py`, `complete_archer_alignment.py` |
+| Annotation records with provenance: sharded JSONL, SQLite and HTML as throwaway views | `aurispa/peer-gynt/src/annotation_research_store.py` |
+| Annotated reading edition as EPUB, notes grounded in public-domain scholarship | `bookifier/.claude/skills/annotated-reading-edition.md` (worked example `king-john-annotated/`) |
+| Print PDF with page footnotes | `bookifier/tools/weasy_footnotes.py` (WeasyPrint drops footnote bodies silently without it) |
+| Every cue of a performance text is a verbatim run of the source | `alignment/peer_gynt/verify.py` |
+| Books already made, in any repo | `~/src/BOOKS.md` |
+
+Aurispa titles are self-contained by rule: copy the idea or the function into the project or into
+Limbic, never import from a title folder. When a second project needs one of these, move it into
+`limbic.evidence` with tests and point this table there.
+
 ## Establish the corpus
 
 Distinguish work, revision, printed edition, digital copy and scan. Search citations in both directions, bibliographies, critical editions, dissertations, articles and substantial chapters. Record queries, date, scope and reasons for exclusions. Keep denied, missing and unexamined items visible. Use the national-library skill for NB metadata and smart-ocr for page recovery. Bind text to images and save changes separately. Validate the inventory with `python -m limbic.evidence inventory.json`.

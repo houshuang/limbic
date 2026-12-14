@@ -2,15 +2,16 @@
 """Pull the verbatim record of a Claude Code or Codex session for a session handoff.
 
     handoff_extract.py [SESSION]                 the user's own words, files, commits, agents
+    handoff_extract.py SESSION --pasted DIR      also copy the files the user pasted into DIR
     handoff_extract.py SESSION --at 2026-11-04T21:20 [--context 3]
                                                  the exchange around a moment, for a successor
                                                  following a link in a handoff
 
 SESSION is a session id (or its first 8+ characters) or a transcript path. Without it the
 current session is used ($CLAUDE_CODE_SESSION_ID, or the newest transcript for this folder).
-Nothing is indexed or copied anywhere; the output goes to stdout.
+Nothing is indexed; the output goes to stdout. Only --pasted copies files, into the folder named.
 """
-import argparse, datetime as dt, glob, json, os, re, sys
+import argparse, datetime as dt, glob, json, os, re, shutil, sys
 from pathlib import Path
 
 CLAUDE = Path.home() / '.claude/projects'
@@ -49,6 +50,8 @@ def local(ts):
 
 
 def strip(text):
+    if isinstance(text, list):  # a message with an image or other non-text part
+        text = '\n'.join(p.get('text', '') if isinstance(p, dict) else str(p) for p in text)
     text = re.sub(r'<system-reminder>.*?</system-reminder>', '', text, flags=re.S)
     return text.strip()
 
@@ -90,6 +93,10 @@ def events(path):
                     args = json.loads(p.get('arguments') or '{}')
                 except ValueError:
                     args = {}
+                if p.get('name') == 'spawn_agent':  # Codex Desktop subagent
+                    yield ts, 'tool', ('Agent', {'description': args.get('task_name') or '',
+                                                 'subagent_type': args.get('model') or 'parent model'})
+                    continue
                 cmd = args.get('cmd') or args.get('command')
                 yield ts, 'tool', ('Bash', {'command': ' '.join(cmd) if isinstance(cmd, list) else cmd or ''})
 
@@ -166,11 +173,33 @@ def around(path, at, context):
         print(f'--- {label} {ts}\n{text}\n')
 
 
+def pasted(turns):
+    """Files the user pasted: Codex keeps only a path under ~/.codex/attachments in the message."""
+    seen = []
+    for _, t in turns:
+        for m in re.finditer(r'^## ".*": (/.+)$', t, re.M):
+            if m.group(1) not in seen:
+                seen.append(m.group(1))
+    return seen
+
+
+def grouped(agents):
+    """Past twenty agents, one line per task family (digits folded) instead of one per agent."""
+    if len(agents) <= 20:
+        return [f'{ts} {d}' + (f' ({t})' if t else '') for ts, d, t in agents]
+    families = {}
+    for ts, d, t in agents:
+        families.setdefault((re.sub(r'\d+', '#', d), t), []).append(ts)
+    return [f'{len(v)} × {d}' + (f' ({t})' if t else '') + f', {v[0]} to {v[-1]}'
+            for (d, t), v in sorted(families.items(), key=lambda kv: -len(kv[1]))]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('session', nargs='?')
     ap.add_argument('--at', help='local time such as "2026-11-04 21:20" (as printed in the record) to show the exchange around')
     ap.add_argument('--context', type=int, default=2, help='user turns before and after --at (default 2)')
+    ap.add_argument('--pasted', metavar='DIR', help='copy the files the user pasted into DIR (next to the handoff)')
     a = ap.parse_args()
     path = find_transcript(a.session)
     if a.at:
@@ -197,8 +226,17 @@ def main():
             print(f'- {ts} {m}')
     if agents:
         print('\n## Agents started\n')
-        for ts, d, t in agents:
-            print(f'- {ts} {d}' + (f' ({t})' if t else ''))
+        for line in grouped(agents):
+            print(f'- {line}')
+    files_pasted = pasted(turns)
+    if files_pasted:
+        print('\n## Files the user pasted\n')
+        for n, src in enumerate(files_pasted, 1):
+            note = 'no longer on disk' if not os.path.isfile(src) else 'not copied; rerun with --pasted DIR'
+            if a.pasted and os.path.isfile(src):
+                os.makedirs(a.pasted, exist_ok=True)
+                note = 'copied to ' + shutil.copy2(src, os.path.join(a.pasted, f'pasted-{n:02d}{Path(src).suffix}'))
+            print(f'- {src} ({note})')
     if skills:
         print('\n## Skills used\n\n' + ', '.join(sorted(set(skills))))
 

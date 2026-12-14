@@ -440,6 +440,42 @@ with its measured cost.
 
 Do not write a disk or swap number into a job script or brief. Call `python3 scripts/limits.py check` (exit 0 = room) or `from limits import room`; it reads `/Users/stian/src/skard-state/limits.json` on every call, so a changed limit reaches running jobs without a restart. launch.sh quotes the same file to workers. Do not gate on free swap: macOS grows swap in file steps; the signal is `kern.memorystatus_vm_pressure_level`.
 
+## Codex Desktop subagents: name the model, wait long, measure (14 Dec 2026)
+
+`spawn_agent` gives a subagent the parent's model and effort unless the call sets `model` and
+`reasoning_effort`, and the tool's own description says to set them only when the user asks.
+**Stian asks, as a standing instruction for every thread: set both on every `spawn_agent` call.**
+Measured (Hamar archive sweep, 11–14 Dec 2026): 349 spawn calls, none named a model, so 343 subagents
+ran on Astra, 331 of them at ultra effort, for 3.4 billion input tokens. That morning the user had
+written «use subagents and threads with the appropriate models effectively»; the orchestrator listed
+the models and inherited anyway.
+
+- **Where to start, per kind of task.** Change a row only for a family whose first batch fails
+  against readings you have already checked.
+
+  | Task | Start with |
+  |---|---|
+  | Downloads, inventories, joins, deduplication | a script, no agent |
+  | Yes/no, routing or scoring over many items | `limbic.cerebellum.decide` |
+  | Reading page images, cards, registers | `gpt-6.1-terra` (Codex lists it for visual work), `low` or `medium` |
+  | Following one named lead through known sources | `gpt-6.2-sol`, `medium` |
+  | Contradictions, identity resolution, synthesis | the parent's model, at most `high` |
+
+  `ultra` and `max` only when Stian names them. Terra on handwriting is untested: the first batch of
+  a card family goes to it together with cards whose reading is already settled.
+- **One bounded span per subagent.** In the same sweep 36 one-place subagents cost 4.7 million input
+  tokens each; the single-topic ones («charges», «schools», «registers») cost 33–52 million each over
+  250–470 tool calls, because every call re-reads the growing context. Split by span and write the
+  brief with thin-worker-brief; a subagent that needs more than about 60 tool calls is two subagents.
+- **Wait once, long.** `wait_agent` takes up to `timeout_ms: 3600000` and returns early on any
+  subagent message or user input, so a long timeout loses nothing. 125 of 142 waits in that thread
+  used 60 seconds, and 308 shell calls re-read one progress file. Workers write progress to one
+  file; the orchestrator reads it when a wait returns, not on a timer.
+- **Measure after the first wave.** `scripts/codex_usage.py THREAD_ID` reads the subagents'
+  own session files and prints agents, input tokens per agent, model and effort for each task
+  family; `--require-model` exits 1 while any subagent ran on the parent's model. Put the table in
+  the campaign's log before launching the next wave.
+
 ## Historical and commentary campaigns
 
 For archival evidence, commentary or edition comparisons, use the scholarly-commentary skill (its scripts/evidence-python launcher selects the matching version) and `python -m limbic.evidence BOOK.json` before assigning work. Give the inventory owner one row for every expected scan, including missing ones. Keep an acquisition queue by edition and an independent reading queue by passage. Reserve each job once by stage, source fingerprint and span. Reuse OCR across questions. Group dependent reports by the original source family. An independent reader checks the image without the proposed reading. Record rejected and ambiguous candidates too.

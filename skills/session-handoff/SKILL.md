@@ -32,7 +32,9 @@ here. Length is not the risk; paraphrase and omission are. In a blind test on tw
    in the session's folder (it finds the current session; pass a session id otherwise). It lists
    every user message verbatim with its local time (including messages typed while the assistant was
    working), files edited, commits and agents. Save it next
-   to the handoff. Do not edit it.
+   to the handoff. Do not edit it. When the user pasted files (Codex keeps only a path under
+   `~/.codex/attachments`), add `--pasted <folder next to the handoff>` so their content survives.
+   An orchestrating thread's subagents are listed by task family; give their state in "Open threads".
 3. **Write the handoff** as `SESSION-HANDOFF-<YYYYMMDD-HHMM>-<topic>.md` in the project's state or
    docs folder. Never put `HANDOVER` in the name: lane-keeper treats `*HANDOVER*.md` as its own
    coordinator chain. Sections, in this order:
