@@ -212,16 +212,32 @@ def changes(before, after):
     return diff(before, after)
 
 
-def unaccounted(book):
-    """Sources that no claim cites, no task targets and no disposition explains."""
+FINISHED = ("done", "closed", "complete")
+
+
+def source_status(book):
+    """"cited", "queued", "explained" or None for each source, in that order of precedence.
+
+    Cited: a claim anchors on one of its pages or names it as reported_source. Queued: a task
+    targets it and its state is not done, closed or complete. Explained: a disposition sentence on
+    the source, or a dispositions record {id, target, reason, decided_by, decided_on} with a reason.
+    """
     pages = {p["id"]: p["source"] for p in book["pages"]}
     spans = {a["id"]: pages.get(a["page"]) for a in book.get("anchors", [])}
     claims = book.get("claims", [])
-    used = {spans.get(k) for c in claims for k in c["anchors"]}
-    used |= {c.get("reported_source") for c in claims}
-    used |= {t.get("target") for t in book.get("tasks", []) if isinstance(t, dict)}
-    return sorted(s["id"] for s in book["sources"]
-                  if s["id"] not in used and not str(s.get("disposition") or "").strip())
+    cited = {spans.get(k) for c in claims for k in c["anchors"]} | {c.get("reported_source") for c in claims}
+    queued = {t.get("target") for t in book.get("tasks", []) if isinstance(t, dict)
+              and str(t.get("state") or "").strip().casefold() not in FINISHED}
+    explained = {d.get("target") for d in book.get("dispositions", [])
+                 if str(d.get("reason") or "").strip()}
+    return {s["id"]: "cited" if s["id"] in cited else "queued" if s["id"] in queued
+            else "explained" if s["id"] in explained or str(s.get("disposition") or "").strip() else None
+            for s in book["sources"]}
+
+
+def unaccounted(book):
+    """Sources that no claim cites, no open task targets and no disposition explains."""
+    return sorted(k for k, v in source_status(book).items() if v is None)
 
 
 def common_span(left_id, left, right_id, right, minimum=8):
