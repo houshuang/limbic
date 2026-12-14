@@ -1,6 +1,6 @@
 ---
 name: scholarly-commentary
-description: Build or audit passage-led scholarly readers, compare textual editions, trace competing interpretations to primary and secondary sources, or plan comprehensive commentary research.
+description: Build or audit passage-led scholarly readers, compare textual editions, trace competing interpretations and historical evidence to primary and secondary sources, or plan comprehensive commentary research. Searching archives and record series: archival-research.
 ---
 
 # Scholarly commentary
@@ -42,7 +42,7 @@ Start with a known interpretive dispute and one control. Give each passage, term
 
 ## Read and challenge
 
-Anchor the critic's words separately from the text being interpreted. State whose reading it is, who reports it, which edition it concerns, and what could disconfirm it. Mark paraphrase and quotation distinctly. Follow citations back to originals and group dependent witnesses. Preserve earlier assessments when a new source changes the reading. Compare proposition, scope, date and edition before alleging contradiction. Keep agreement, qualification, different emphases and unresolved tensions visible. Verify decisive wording against the image. For large jobs use campaign-orchestration to reserve distinct source or passage spans and reuse the cached extracts.
+Anchor the critic's words separately from the text being interpreted. State whose reading it is, who reports it, which edition it concerns, and what could disconfirm it. Mark paraphrase and quotation distinctly. Follow citations back to originals and group dependent witnesses. Preserve earlier assessments when a new source changes the reading. Compare proposition, scope, date and edition before alleging contradiction. Keep agreement, qualification, different emphases and unresolved tensions visible. Verify decisive wording against the image. For historical claims, keep the event's time apart from the dates of the document, the testimony and the publication. Before writing a report, sample cited claims against the deciding words on the source. When a correction lands, change every file that repeats the claim, or keep claims in the evidence graph so that `changes` reopens them. For large jobs use campaign-orchestration to reserve distinct source or passage spans and reuse the cached extracts.
 
 ## Deliver and maintain
 

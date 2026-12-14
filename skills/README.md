@@ -39,3 +39,5 @@ pip install git+https://github.com/houshuang/limbic.git
 [Scholarly commentary](scholarly-commentary/SKILL.md) compares editions and documents sources for interpretive claims.
 
 [National library](national-library/SKILL.md) searches the Norwegian National Library and turns an item into a complete page inventory with `scripts/nb_inventory.py`.
+
+[Archival research](archival-research/SKILL.md) covers exhaustive searches of archives and scanned record series: source classes, OCR misses, identity rules, negatives and access refusals.
