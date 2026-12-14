@@ -11,18 +11,19 @@ Use [scripts/evidence-python](scripts/evidence-python) as the Python interpreter
 
 ## Use what exists before writing a builder
 
-Each row was built and tested in one project; the Wergeland reader (Dec 2026) rewrote five of them
-because it did not look. Read the named file before writing the same thing. Paths are under `~/src`.
+The Wergeland reader (Dec 2026) rewrote five of these because it did not look; four have since moved
+into Limbic from Aurispa's Peer Gynt code. Read the named file before writing the same thing. Paths are under `~/src`.
 
 | Need | Where it already exists |
 |---|---|
 | NB item to per-edition inventory, ALTO lines, page images | national-library skill, `scripts/nb_inventory.py` |
 | Page text from scans | smart-ocr skill (`smart_ocr.py`, then `export_pages.py`) |
 | Anchors, claims, relations, change report, source dispositions | `limbic.evidence` (this skill) |
-| Frozen witnesses with hashes and a `check` command | `aurispa/peer-gynt/src/source_freeze.py` |
-| Line ledger with image-verified status; reversible corrections bound to a source hash | `aurispa/peer-gynt/work/TRANSCRIPTION-PROTOCOL.md`, `src/apply_source_bound_corrections.py` |
-| Two versions aligned unit by unit, with speakers; audits by length ratio and speaker mapping | `aurispa/peer-gynt/src/audit_alignment_crosschecks.py`, `complete_archer_alignment.py` |
-| Annotation records with provenance: sharded JSONL, SQLite and HTML as throwaway views | `aurispa/peer-gynt/src/annotation_research_store.py` |
+| Curated records as sharded JSONL with declared kinds and references; SQLite as a throwaway view | `limbic.evidence.store` (reads Aurispa's `schema.json` as it is) |
+| Frozen witnesses with hashes and a `check` command | `limbic.evidence.freeze`, `python -m limbic.evidence freeze write\|check` (from Aurispa's `source_freeze.py`) |
+| Image checks that go stale when text or image changes; reversible corrections bound to a source hash | `limbic.evidence.transcription` (`attest`, `status`, `apply_overlay`); protocol in `aurispa/peer-gynt/work/TRANSCRIPTION-PROTOCOL.md` |
+| Two versions aligned unit by unit, with speakers; scene beats from boundary phrases; audits for order, shared members, length ratio and speaker mapping | `limbic.evidence.editions` (`segment`, `audit`, `length_outliers`, `speaker_prompts`) |
+| Approval rules, views and an HTML browser over such a store | `aurispa/peer-gynt/src/annotation_research_store.py` (title-specific; copy the idea) |
 | Annotated reading edition as EPUB, notes grounded in public-domain scholarship | `bookifier/.claude/skills/annotated-reading-edition.md` (worked example `king-john-annotated/`) |
 | Print PDF with page footnotes | `bookifier/tools/weasy_footnotes.py` (WeasyPrint drops footnote bodies silently without it) |
 | Every cue of a performance text is a verbatim run of the source | `alignment/peer_gynt/verify.py` |
@@ -46,6 +47,6 @@ Anchor the critic's words separately from the text being interpreted. State whos
 
 ## Deliver and maintain
 
-Generate a navigable introduction and annotations from structured records. Link both ways between the poem, competing readings, critic pages and facsimiles. Show mediation, uncertainty, coverage by stage and remaining tasks. Validate the graph, reopen changed dependencies with `python -m limbic.evidence old.json new.json`, then test both directions of representative citations. Never infer completeness from page or candidate counts.
+Generate a navigable introduction and annotations from structured records. Link both ways between the poem, competing readings, critic pages and facsimiles. Show mediation, uncertainty, coverage by stage and remaining tasks. Keep claims, relations, scene reviews and dispositions as JSONL records, not as calls in the build script. Declare the project's own record kinds and their references in a schema so a change reopens what depends on it. Save `store.state(book, schema)` after each build (about a fifth of the graph's size) instead of copying the whole graph. Validate the graph, reopen changed dependencies with `python -m limbic.evidence old-state.json new.json`, then test both directions of representative citations. Never infer completeness from page or candidate counts.
 
 When revising OCR, use `limbic.evidence.checks.relocate` for changed anchors. Recheck repeated phrases in context. Run `number_disputes` across paired readings before relying on dates, page references or quantities. Use `matching_context` for triage and inspect decisive differences in both facsimiles. Another printing may preserve a genuine variant even when nearly every surrounding word agrees.
