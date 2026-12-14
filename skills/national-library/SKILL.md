@@ -18,7 +18,7 @@ writes `inventory.json`: one row per scan in manifest order, gaps included, with
 viewer link, image address and hashes. `--alto` adds NB's own OCR and `lines.jsonl` (ordered lines with
 coordinates); `--images` adds page images. A refused or empty page keeps its row with `failure` and the
 command exits 1. Reruns fetch only what is missing. The inventory is the input for Smart OCR's
-`export_pages.py` and for `limbic.evidence`. Standard library only; works with `curl`-less sandboxes.
+`export_pages.py` and for `limbic.evidence`. Standard library only.
 
 Three numbers that differ, and the script keeps apart: the scan (one-based manifest order), the viewer's
 `?page=` (zero-based), and the printed page (the canvas label, often `-`). In Gran 1899 printed p. 262 is
@@ -90,10 +90,10 @@ No authentication is required for public endpoints.
 
 **Endpoint:** `/catalog/v1/items`
 
-Use WebFetch to search across the entire collection:
+Search across the entire collection (with `curl`, or WebFetch where available):
 
 ```
-WebFetch: https://api.nb.no/catalog/v1/items?q=QUERY&size=20&page=0
+curl -s https://api.nb.no/catalog/v1/items?q=QUERY&size=20&page=0
 ```
 
 **Common Parameters:**
