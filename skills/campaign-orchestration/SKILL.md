@@ -461,8 +461,13 @@ the models and inherited anyway.
   | Following one named lead through known sources | `gpt-6.2-sol`, `medium` |
   | Contradictions, identity resolution, synthesis | the parent's model, at most `high` |
 
-  `ultra` and `max` only when Stian names them. Terra on handwriting is untested: the first batch of
-  a card family goes to it together with cards whose reading is already settled.
+  `ultra` and `max` only when Stian names them. Measured on 40 archive cards already read by Astra at
+  ultra (14 Dec 2026): terra at `low` agreed on 40 of 40 typed unit lines and 36 of 40 typed headings,
+  at about 5,000 tokens and 8 seconds a card through `codex exec -i`. It agreed on only 18 of 28
+  pencil notes (ship names misread), and marked nearly all of those as unsure itself. So typed fields
+  go to terra; handwriting goes to terra with the closed list of expected names in the prompt, and
+  the spans it marks unsure go to a second reader. For a new kind of material, send the first batch
+  together with items whose reading is already settled.
 - **One bounded span per subagent.** In the same sweep 36 one-place subagents cost 4.7 million input
   tokens each; the single-topic ones («charges», «schools», «registers») cost 33–52 million each over
   250–470 tool calls, because every call re-reads the growing context. Split by span and write the
