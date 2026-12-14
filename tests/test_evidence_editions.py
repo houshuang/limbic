@@ -69,5 +69,68 @@ class Members(unittest.TestCase):
             validate(b)
 
 
+def link(i, left, right, kind="parallel", **extra):
+    return dict(id=i, left=left, right=right, kind=kind, **extra)
+
+
+def codes(findings):
+    return sorted((f["code"], f["severity"], f.get("link"), f.get("member")) for f in findings)
+
+
+class Audit(unittest.TestCase):
+    L, R = ["l1", "l2", "l3", "l4"], ["r1", "r2", "r3", "r4"]
+
+    def test_cardinality_is_derived(self):
+        self.assertEqual([editions.cardinality(link("x", *s)) for s in
+                          ((["a"], ["b"]), (["a"], ["b", "c"]), (["a", "b"], []), ([], ["c"]))],
+                         ["1:1", "1:n", "n:0", "0:1"])
+
+    def test_reordered_link_passes_only_when_moved(self):
+        links = [link("a", ["l1"], ["r2"]), link("b", ["l2"], ["r3"]), link("c", ["l3"], ["r4"]),
+                 link("d", ["l4"], ["r1"])]
+        self.assertEqual(codes(editions.audit(links, self.L, self.R)), [("out_of_order", "review", "d", None)])
+        links[3]["kind"] = "moved"
+        self.assertEqual(editions.audit(links, self.L, self.R), [])
+
+    def test_shared_and_missing_members(self):
+        links = [link("a", ["l1"], ["r1"]), link("b", ["l1", "l2"], ["r2"], "merged"), link("c", ["l3"], ["r3"])]
+        self.assertEqual(codes(editions.audit(links, self.L, self.R)),
+                         [("duplicate_member", "error", None, "l1"), ("unaligned_member", "error", None, "l4"),
+                          ("unaligned_member", "error", None, "r4")])
+
+    def test_wrong_side_filled_and_wrong_shape(self):
+        links = [link("a", ["l1", "l2"], ["r1", "r2"]), link("b", ["l3"], [], "added"),
+                 link("c", [], ["r3"], "removed"), link("d", ["l4"], ["r4"], "split")]
+        self.assertEqual(codes(editions.audit(links, self.L, self.R)),
+                         [("cardinality_mismatch", "error", "b", None), ("cardinality_mismatch", "error", "c", None),
+                          ("cardinality_mismatch", "error", "d", None)])
+
+    def test_unit_kinds_and_coarse_links(self):
+        units = [dict(id="l1", kind="speaker"), dict(id="r1", kind="line"), dict(id="l2", kind="line"),
+                 dict(id="r2", kind="line")]
+        links = [link("a", ["l1"], ["r1"]), link("b", ["l2", "l3", "l4"], ["r2", "r3", "r4"])]
+        self.assertEqual(codes(editions.audit(links, self.L, self.R, units, coarse=3)),
+                         [("coarse", "review", "b", None), ("kind_mismatch", "review", "a", None)])
+
+    def test_median_relative_length_band(self):
+        texts = {f"l{i}": "x" * 100 for i in range(7)}
+        texts.update({f"r{i}": "y" * n for i, n in enumerate((120, 110, 130, 125, 115, 400, 30))})
+        texts.update(short="x" * 10, rs="y" * 300)
+        links = [link(f"k{i}", [f"l{i}"], [f"r{i}"]) for i in range(7)] + [link("s", ["short"], ["rs"])]
+        found = editions.length_outliers(links, texts.get)
+        self.assertEqual([(f["link"], f["ratio"]) for f in found], [("k5", 4.0), ("k6", 0.3)])
+        self.assertEqual(found[0]["band"], [round(1.2 / 2.2, 3), round(1.2 * 2.2, 3)])
+        self.assertEqual([f["link"] for f in editions.length_outliers(links, texts.get, low=0.5, high=5)],
+                         ["k6"])
+
+    def test_speaker_singletons_are_prompted_above_the_floor(self):
+        links = [link(f"k{i}", ["l"], ["r"], speaker_left="Messias", speaker_right="Akadiel") for i in range(3)]
+        links.append(link("odd", ["l"], ["r"], speaker_left="Messias", speaker_right="Satan"))
+        table, prompts = editions.speaker_prompts(links)
+        self.assertEqual(table, {"Messias": {"Akadiel": 3, "Satan": 1}})
+        self.assertEqual([(p["singleton"], p["dominant"], p["links"]) for p in prompts], [("Satan", "Akadiel", ["odd"])])
+        self.assertEqual(editions.speaker_prompts(links, floor=4)[1], [])
+
+
 if __name__ == "__main__":
     unittest.main()
