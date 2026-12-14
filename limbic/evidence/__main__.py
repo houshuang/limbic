@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 from . import changes, coverage, validate, fingerprint, unaccounted
+from .store import STATE
 
 
 def report(book):
@@ -34,10 +35,10 @@ if __name__ == "__main__":
         from .freeze import main
         sys.exit(main(sys.argv[2:]))
     if len(sys.argv) not in (2, 3):
-        sys.exit("Usage: python -m limbic.evidence BOOK.json [NEW.json]\n"
+        sys.exit("Usage: python -m limbic.evidence BOOK.json [NEW.json]  (OLD may be a state file)\n"
                  "       python -m limbic.evidence freeze write|check MANIFEST --root DIR")
     books = [json.loads(Path(p).read_bytes()) for p in sys.argv[1:]]
-    results = [report(b) for b in books]
+    results = [{} if b.get("format") == STATE else report(b) for b in books]
     print(json.dumps(results[0] if len(books) == 1 else changes(*books), indent=2))
     if len(books) == 1 and results[0].get("unaccounted"):
         sys.exit(1)

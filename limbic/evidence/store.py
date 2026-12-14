@@ -309,3 +309,61 @@ def write(directory, kind, rows, schema, shard="generated"):
                            for _, r in keyed), encoding="utf8")
     tmp.replace(path)
     return path
+
+
+SQL_TYPES = {"text": "TEXT", "integer": "INTEGER", "real": "REAL", "boolean": "INTEGER",
+             "json_array": "TEXT", "json_object": "TEXT"}
+
+
+def _sql(value):
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (list, dict)):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return value
+
+
+def build_sqlite(records, schema, path, views_sql=""):
+    """A disposable SQLite read model with one table per declared kind; returns row counts.
+
+    Columns are the declared fields, then any others found. Lists and objects are stored as JSON.
+    A reference to one kind with a single-field key becomes a foreign key. Foreign-key and key
+    violations are refused, and path is replaced only when the whole build succeeds.
+    """
+    import sqlite3
+    kinds, path = load_schema(schema)["kinds"], Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    con = sqlite3.connect(tmp)
+    try:
+        for kind, spec in kinds.items():
+            rows, fields = records.get(kind, []), spec.get("fields", {})
+            columns = list(dict.fromkeys([*fields, *spec["key"], *sorted({k for r in rows for k in r})]))
+            defs = []
+            for c in columns:
+                f, ref = fields.get(c, {}), spec["refs"].get(c)
+                d = f'"{c}" {SQL_TYPES.get(f.get("type"), "")}'.rstrip() + (" NOT NULL" if f.get("required") else "")
+                if (ref and len(ref["kinds"]) == 1 and ref["kinds"][0] in kinds
+                        and len(kinds[ref["kinds"][0]]["key"]) == 1 and f.get("type") != "json_array"
+                        and not any(isinstance(r.get(c), list) for r in rows)):
+                    d += f' REFERENCES "{ref["kinds"][0]}"("{kinds[ref["kinds"][0]]["key"][0]}")'
+                defs.append(d)
+            defs.append("PRIMARY KEY (" + ", ".join(f'"{k}"' for k in spec["key"]) + ")")
+            con.execute(f'CREATE TABLE "{kind}" ({", ".join(defs)})')
+            con.executemany(f'INSERT INTO "{kind}" VALUES ({", ".join("?" * len(columns))})',
+                            [[_sql(r.get(c)) for c in columns] for r in rows])
+        broken = con.execute("PRAGMA foreign_key_check").fetchall()
+        if broken:
+            raise ValueError(f"{len(broken)} foreign key violations, first in {broken[0][0]}")
+        con.executescript(views_sql)
+        con.commit()
+    except BaseException as e:
+        con.close()
+        tmp.unlink(missing_ok=True)
+        if isinstance(e, sqlite3.Error):
+            raise ValueError(str(e)) from e
+        raise
+    con.close()
+    tmp.replace(path)
+    return {kind: len(records.get(kind, [])) for kind in kinds}

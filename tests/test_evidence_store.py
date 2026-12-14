@@ -90,6 +90,20 @@ class Changes(unittest.TestCase):
         self.assertTrue(all(i.startswith("#") for i in out["alignments"]))
         self.assertEqual(out["passages"], ["close"])
 
+    def test_command_compares_a_state_file_with_a_book(self):
+        import subprocess, sys, tempfile
+        from pathlib import Path
+        b = book()
+        new = copy.deepcopy(b)
+        new["claims"][0]["text"] = "Changed"
+        with tempfile.TemporaryDirectory() as d:
+            old, cur = Path(d, "state.json"), Path(d, "book.json")
+            old.write_text(json.dumps(store.state(b)))
+            cur.write_text(json.dumps(new))
+            run = subprocess.run([sys.executable, "-m", "limbic.evidence", str(old), str(cur)],
+                                 capture_output=True, text=True)
+        self.assertEqual(json.loads(run.stdout), {"claims": ["c"], "relations": ["c|d|supports"]})
+
     def test_conflicting_duplicate_key_is_refused(self):
         b = book()
         b["relations"].append(dict(b["relations"][0], reason="other"))
@@ -168,6 +182,29 @@ class Shards(unittest.TestCase):
         self.assertEqual(store.changes(records, {"editions": rows}, self.schema), {})
         with self.assertRaises(ValueError):
             store.write(self.dir, "editions", rows * 2, self.schema)
+
+    def test_sqlite_read_model(self):
+        import sqlite3
+        records = {"editions": [dict(edition_id="e1", year=1867, kind="critical", url=None)],
+                   "notes": [dict(note_id="n2", edition_id="e1", body="", tags=["a"]),
+                             dict(note_id="n1", edition_id="e1", body="b", tags=[])]}
+        db = self.dir / "out" / "store.sqlite"
+        counts = store.build_sqlite(records, self.schema, db, "CREATE VIEW v AS SELECT note_id FROM notes;")
+        self.assertEqual(counts, {"editions": 1, "notes": 2})
+        con = sqlite3.connect(db)
+        self.assertEqual(con.execute("SELECT tags FROM notes WHERE note_id='n2'").fetchone(), ('["a"]',))
+        self.assertEqual(con.execute("SELECT count(*) FROM v").fetchone(), (2,))
+        con.close()
+        before = db.read_bytes()
+        records["notes"].append(dict(note_id="n3", edition_id="e9", body="", tags=[]))
+        with self.assertRaises(ValueError):
+            store.build_sqlite(records, self.schema, db)
+        self.assertEqual(db.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in db.parent.iterdir()), ["store.sqlite"])
+        b = book()
+        counts = store.build_sqlite(b, {"format": 1, "kinds": {k: store.BUILTIN["kinds"][k]
+                                                               for k in ("sources", "pages", "relations")}}, db)
+        self.assertEqual(counts, {"sources": 2, "pages": 1, "relations": 1})
 
     def test_check_refs_in_a_book(self):
         b = book()
