@@ -1,6 +1,6 @@
 ---
 name: smart-ocr
-description: Extract faithful text from scans and PDFs. Use for OCR, historical spelling, Fraktur, handwriting, multilingual documents, reading order, or OCR quality and cost evaluation.
+description: Extract faithful text from scans and PDFs. Load this BEFORE running tesseract, ocrmypdf or any OCR engine or vision model on page images yourself, and whenever a PDF turns out to be a scan with no text layer. Use for OCR, scanned books, theses and archive documents, historical spelling, Fraktur, handwriting, multilingual documents, reading order, or OCR quality and cost evaluation.
 ---
 
 # Smart OCR
