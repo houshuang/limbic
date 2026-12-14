@@ -42,6 +42,33 @@ Record attempt outcomes; a timeout does not prove generation never happened. Use
 
 Increase concurrency only when measured throughput improves and error accounting stays reliable. For large collections, use a bounded runner if available, rather than one accumulating conversational context. Reassess on script/layout transitions. Stop escalation when the next plausible experiment is unlikely to settle the remaining ambiguity; a better source image or expert reading may be more useful.
 
+## Cheaper routes measured in December 2026
+
+OCR Lab (`ocr-lab/reports/` on branch `sh/pdf-books`) tested ways to send fewer pages through the
+full route. All scores use the lab's page test: at most 0.5% word error and no dropped or invented
+line, modernisation or reading-order error. Read the limits before reusing a number.
+
+| Route tried | Result | Decision |
+|---|---|---|
+| Text layer first on born-digital PDFs | 138 of 145 pages in five publications finished with no model call, and all 138 passed; cost $0.40 → $0.009 | Adopted: it is step 1 of the route. Check a font map's letter case and inserted spaces on two pages |
+| Local OCR first on scanned books not seen before | 0 text pages of 170 leaves finished locally; 6.8% slower and 4.8% dearer than the shipped route | Not adopted |
+| Local OCR first on four complete scans, with the library's own OCR as second witness | 6 of 203 leaves (3.0%) finished locally | Not adopted; worth it only where a clean library witness exists |
+| Corrections learned from three sample pages per book | passing local drafts 49 → 51 of 214; one real regression | Not adopted |
+| Cheap model proofreads the local draft | Flash-Lite: 60 of 124 scored drafts passed; Luna: 20 of 42 | Not adopted. Two-reader checks of the edits cost more than the shipped route |
+| Flash-Lite first, accepted when whole-page Tesseract agrees within 0.5% | 45 of 288 leaves could stop after one read; fees −8.0%, estimated time −13.2% with separate queues | Experimental. Not the default until tested on books the lab has not seen |
+
+Limits that apply to every row but the first: the books had been studied in earlier trials; the
+reference is a vote in which the tested cheap models took part, so their scores are flattered and
+shared errors are invisible; 53 of 288 leaves had no usable reference. In the Flash-Lite replay both
+readers kept a printed «skoleår» that the shipped vote had changed to «skuleår»: agreement between
+two readers found a fault in the reference. Exact agreement after whitespace folding (22 leaves) is
+the safer acceptance rule for literal transcription.
+
+What these runs do not cover: handwriting, typewritten records, archive cards and mixed archival
+documents. Keep results apart by material when you measure them; a route that wins on printed books
+says nothing about cards. Whatever the route, check numbers, names, negations and possible omissions
+on a passage that will be quoted, against the image.
+
 ## Completion evidence
 
 A useful handoff includes source/page coverage, delivered layers, meaningful unresolved locations, checks performed and reproducible configuration where applicable. For a small chat transcription, keep this concise. For a batch, include attempt/usage records and missing-page dispositions. Tool tests establish implementation behavior; they do not certify recognition quality.
