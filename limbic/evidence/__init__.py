@@ -33,6 +33,17 @@ def verify(span, text):
             and span["quote"] == text[span["start"]:span["end"]])
 
 
+def locate(text, phrase):
+    """(start, end) of the one occurrence of phrase, any run of whitespace matching any other."""
+    words = phrase.split()
+    if not words:
+        raise ValueError("Empty phrase")
+    hits = list(re.finditer(r"\s+".join(map(re.escape, words)), text))
+    if len(hits) != 1:
+        raise ValueError(f"{len(hits)} occurrences of {phrase!r}")
+    return hits[0].span()
+
+
 def print_form(text):
     text = re.sub(r"(?<=\w)-[ \t]*\r?\n\s*(?=\w)", "", text)
     return " ".join(text.replace("\u00ad", "").translate(
@@ -137,6 +148,7 @@ def validate(book):
 
     sources, pages, spans, claims, loci = map(index, ("sources", "pages", "anchors",
                                                      "claims", "passages"))
+    units = index("units") if "units" in book else {}
     for src in sources.values():
         if not all(src.get(k) for k in ("work", "edition", "family", "access", "uri")):
             raise ValueError("Incomplete source " + src["id"])
@@ -166,11 +178,13 @@ def validate(book):
     for link in book.get("alignments", []):
         a, b = link["left"], link["right"]
         kind = link["kind"]
-        if (link["passage"] not in loci or not set(a+b) <= pages.keys()
+        on = ({m for m in a+b if m in pages} | {spans[m]["page"] for m in a+b if m in spans}
+              | {units[m].get("page") for m in a+b if m in units})
+        if (link["passage"] not in loci or not set(a+b) <= pages.keys() | spans.keys() | units.keys()
                 or not set(link.get("anchors", [])) <= spans.keys()
-                or any(spans[k]["page"] not in a+b for k in link.get("anchors", []))
+                or any(spans[k]["page"] not in on for k in link.get("anchors", []))
                 or kind not in {"parallel", "split", "merged", "added", "removed",
-                                "rewritten", "unknown"} or not (a or b)
+                                "rewritten", "moved", "unknown"} or not (a or b)
                 or (not a and kind not in ("added", "unknown"))
                 or (not b and kind not in ("removed", "unknown"))
                 or (kind == "added" and a) or (kind == "removed" and b)
