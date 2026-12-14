@@ -98,20 +98,29 @@ def page_record(source, scan, *, text=None, **metadata):
                 sha256=digest(text.encode()) if text is not None else None)
 
 
-def coverage(pages):
+STAGES = ("captured", "transcribed", "proofread", "analysed", "cited", "blank", "pending")
+
+
+def coverage(pages, stages=STAGES, group="source"):
+    """Counts per stage for each group. Name the campaign's own stages and grouping field."""
     counts = defaultdict(Counter)
     seen = set()
     for p in pages:
         if p["id"] in seen:
             raise ValueError("Duplicate page " + p["id"])
         seen.add(p["id"])
-        c = counts[p["source"]]
+        c = counts[p[group]]
         c["expected"] += 1
-        for stage in ("captured", "transcribed", "proofread", "analysed", "cited", "blank", "pending"):
+        for stage in stages:
             c[stage] += int(p.get(stage) is True)
         if p.get("failure"):
             c["failed"] += 1
     return {k: dict(c) for k, c in counts.items()}
+
+
+def missing(pages, stage):
+    """IDs that lack a stage: the retry list."""
+    return sorted(p["id"] for p in pages if p.get(stage) is not True)
 
 
 def validate(book):
