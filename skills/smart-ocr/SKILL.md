@@ -13,7 +13,7 @@ Give the user text that matches the page: its spelling, its words, its reading o
 2. **The script, for page images with API access.** `scripts/smart_ocr.py` runs the route that won a 229-page benchmark of Norwegian, Danish, Italian and Arabic print (see [evidence](references/evidence.md)). Three cheap models read each page; where they disagree on any word, Gemini 3.1 Pro reads the whole page again. That passed 60–68% of pages against 58–66% for Claude Opus on every page, at about $0.009 a page against $0.032.
 3. **Your own eyes, otherwise.** With no code execution or no API keys, read the images yourself under the literal contract below, in bounded pages or regions. Do not ask the user to install tools for a few pages. Do not assume a chat subscription exposes an API.
 
-For handwriting, damaged scans, unusual scripts and recurring collections, see [difficult scans](references/difficult-scans.md), [historical languages](references/historical-languages.md) and [external approaches](references/external-approaches.md). The script was not benchmarked on handwriting.
+For handwriting, damaged scans, unusual scripts and recurring collections, see [difficult scans](references/difficult-scans.md), [historical languages](references/historical-languages.md) and [external approaches](references/external-approaches.md). The script was not benchmarked on handwriting. Searching an OCR'd series for names or places (both engines can miss the deciding word): the archival-research skill.
 
 ## Run the script
 
