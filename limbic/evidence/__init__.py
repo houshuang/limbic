@@ -190,47 +190,12 @@ def validate(book):
 
 
 def changes(before, after):
-    """Invalidate both removed and surviving dependencies on either side of a revision."""
-    dirty = {}
-    def diff(key):
-        def rows(book):
-            return {r["id"]: fingerprint(r) for r in book[key]}
-        old, new = rows(before), rows(after)
-        return {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
-    for key in ("sources", "pages", "anchors", "passages", "claims"):
-        dirty[key] = diff(key)
-    for book in (before, after):
-        dirty["pages"].update(p["id"] for p in book["pages"] if p["source"] in dirty["sources"])
-    for book in (before, after):
-        dirty["anchors"].update(a["id"] for a in book["anchors"] if a["page"] in dirty["pages"])
-        dirty["passages"].update(r["passage"] for r in book.get("alignments", [])
-                                 if dirty["pages"].intersection(r["left"]+r["right"]))
-    for book in (before, after):
-        dirty["claims"].update(c["id"] for c in book["claims"]
-                               if c.get("reported_source") in dirty["sources"]
-                               or dirty["anchors"].intersection(c["anchors"])
-                               or dirty["passages"].intersection(c["passages"]))
-    for key in (before.keys() | after.keys()) - dirty.keys() - {"format"}:
-        old, new = before.get(key), after.get(key)
-        if fingerprint(old) == fingerprint(new):
-            continue
-        rows = [_by_id(v) for v in (old, new)]
-        if None in rows:
-            dirty[key] = {"rebuild"}
-        else:
-            dirty[key] = {k for k in rows[0].keys() | rows[1].keys()
-                          if rows[0].get(k) != rows[1].get(k)}
-    return {k: sorted(v) for k, v in dirty.items() if v}
+    """Invalidate both removed and surviving dependencies on either side of a revision.
 
-
-def _by_id(rows):
-    """Fingerprints by ID for a list of identified records, else None. A missing key is empty."""
-    if rows is None:
-        return {}
-    if (not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("id") for r in rows)
-            or len({r["id"] for r in rows}) != len(rows)):
-        return None
-    return {r["id"]: fingerprint(r) for r in rows}
+    Uses the built-in kinds; store.changes takes a schema for kinds a project adds.
+    """
+    from .store import changes as diff
+    return diff(before, after)
 
 
 def unaccounted(book):
