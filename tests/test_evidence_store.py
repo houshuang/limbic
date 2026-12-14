@@ -97,5 +97,86 @@ class Changes(unittest.TestCase):
             store.state(b)
 
 
+AURISPA = {"schema_version": "1.0.0", "table_order": ["editions", "notes"], "tables": {
+    "editions": {"primary_key": "edition_id", "fields": {
+        "edition_id": {"type": "text", "required": True},
+        "year": {"type": "integer", "required": True},
+        "kind": {"type": "text", "required": True, "enum": ["critical", "school"]},
+        "url": {"type": "text", "nullable": True}}},
+    "notes": {"primary_key": "note_id", "fields": {
+        "note_id": {"type": "text", "required": True},
+        "edition_id": {"type": "text", "required": True, "foreign_key": ["editions", "edition_id"]},
+        "body": {"type": "text", "required": True, "allow_empty": True},
+        "tags": {"type": "json_array", "required": True}}}}}
+
+
+class Shards(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.schema = store.load_schema(AURISPA)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def shard(self, kind, name, rows):
+        path = self.dir / kind / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def test_aurispa_schema_and_closed_kinds(self):
+        self.assertEqual(self.schema["kinds"]["notes"]["refs"]["edition_id"]["kinds"], ["editions"])
+        self.assertTrue(self.schema["kinds"]["notes"]["closed"])
+        self.shard("editions", "core.jsonl", [dict(edition_id="e1", year=1867, kind="critical", url=None)])
+        self.shard("notes", "a.jsonl", [dict(note_id="n1", edition_id="e1", body="", tags=[]),
+                                        dict(note_id="n2", edition_id="e1", body="x", tags=[], extra=1)])
+        records, errors = store.load(self.dir, self.schema)
+        self.assertEqual(errors, [])
+        self.assertEqual([len(records[k]) for k in ("editions", "notes")], [1, 2])
+        self.assertEqual(store.validate(records, self.schema), ["notes/a.jsonl:2: unknown field(s): extra"])
+
+    def test_values_references_and_rules(self):
+        records = {"editions": [dict(edition_id="e1", year="1867", kind="other", url="")],
+                   "notes": [dict(note_id="n1", edition_id="e9", tags=[]),
+                             dict(note_id="n1", edition_id="e1", body="b", tags=[])]}
+        errors = store.validate(records, self.schema, rules=[lambda r: ["project rule"]])
+        self.assertEqual(errors, ["editions:1: year must be integer",
+                                  "editions:1: kind 'other' is outside its vocabulary",
+                                  "editions:1: url may not be empty",
+                                  "notes:1: missing required field 'body'",
+                                  "notes:2: duplicate key 'n1'",
+                                  "notes:1: edition_id='e9' does not exist in editions",
+                                  "project rule"])
+
+    def test_unsorted_keys_inside_a_shard(self):
+        self.shard("editions", "a.jsonl", [dict(edition_id="e2", year=1, kind="school"),
+                                           dict(edition_id="e1", year=1, kind="school")])
+        self.shard("editions", "b.jsonl", [dict(edition_id="e0", year=1, kind="school"), [1]])
+        records, errors = store.load(self.dir, self.schema)
+        self.assertEqual(errors, ["editions/a.jsonl:2: key 'e1' is not after 'e2'",
+                                  "editions/b.jsonl:2: not a JSON object"])
+        self.assertEqual(len(records["editions"]), 3)
+
+    def test_write_sorts_and_loads_back(self):
+        rows = [dict(edition_id=k, year=1, kind="school") for k in ("e2", "e1")]
+        path = store.write(self.dir, "editions", rows, self.schema, shard="core.generated")
+        self.assertEqual(path.name, "core.generated.jsonl")
+        records, errors = store.load(self.dir, self.schema)
+        self.assertEqual((errors, [r["edition_id"] for r in records["editions"]]), ([], ["e1", "e2"]))
+        self.assertEqual(store.changes(records, {"editions": rows}, self.schema), {})
+        with self.assertRaises(ValueError):
+            store.write(self.dir, "editions", rows * 2, self.schema)
+
+    def test_check_refs_in_a_book(self):
+        b = book()
+        b["tasks"].append(dict(id="read-x", target="nowhere", state="new"))
+        b["claims"][0]["anchors"].append("missing")
+        self.assertEqual(store.check_refs(b, EXTRA), ["claims:1: anchors='missing' does not exist in anchors",
+                                                      "tasks:2: target='nowhere' does not exist in "
+                                                      "sources, pages, passages or anchors"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -174,3 +174,138 @@ def changes(before, after, schema=None):
     for kind, rid in sorted(dirty):
         out[kind].append(rid)
     return dict(out)
+
+
+def _dangling(records, kinds):
+    ids = {k: {record_id(r, kinds[k]) for r in rows} for k, rows in records.items()
+           if k in kinds and isinstance(rows, list) and all(isinstance(r, dict) for r in rows)}
+    errors = []
+    for kind, rows in records.items():
+        if kind not in ids:
+            continue
+        for i, row in enumerate(rows):
+            for field, ref in kinds[kind]["refs"].items():
+                value = row.get(field)
+                for v in value if isinstance(value, list) else [value]:
+                    if v is None or any(_text(v) in ids.get(k, ()) for k in ref["kinds"]):
+                        continue
+                    names = ref["kinds"]
+                    names = ", ".join(names[:-1]) + " or " + names[-1] if len(names) > 1 else names[0]
+                    errors.append(f"{_at(row, kind, i)}: {field}={v!r} does not exist in {names}")
+    return errors
+
+
+def check_refs(book, schema=BUILTIN):
+    """References in a book that resolve to no record of a declared kind."""
+    return _dangling({k: v for k, v in book.items() if k != "format"}, _kinds(schema))
+
+
+class Row(dict):
+    """A loaded row; .at names its shard and line for error messages."""
+    at = None
+
+
+def _at(row, kind, i):
+    return getattr(row, "at", None) or f"{kind}:{i + 1}"
+
+
+def load(directory, schema):
+    """Rows per declared kind from directory/<kind>/*.jsonl, shards in name order.
+
+    Returns (records, errors). Errors carry shard:line and cover unreadable lines and keys that
+    are not strictly increasing within a shard. A kind without a folder has no rows.
+    Call validate on the records next.
+    """
+    directory, records, errors = Path(directory), {}, []
+    for kind, spec in load_schema(schema)["kinds"].items():
+        rows = records[kind] = []
+        for shard in sorted((directory / kind).glob("*.jsonl")):
+            previous = None
+            for n, line in enumerate(shard.read_text(encoding="utf8").splitlines(), 1):
+                if not line.strip():
+                    continue
+                at = f"{kind}/{shard.name}:{n}"
+                try:
+                    value = json.loads(line)
+                except json.JSONDecodeError as e:
+                    errors.append(f"{at}: invalid JSON: {e}")
+                    continue
+                if not isinstance(value, dict):
+                    errors.append(f"{at}: not a JSON object")
+                    continue
+                row = Row(value)
+                row.at = at
+                rid = record_id(row, spec)
+                if rid is not None and previous is not None and rid <= previous:
+                    errors.append(f"{at}: key {rid!r} is not after {previous!r}")
+                previous = rid if rid is not None else previous
+                rows.append(row)
+    return records, errors
+
+
+TYPES = {"text": str, "integer": int, "real": (int, float), "boolean": bool,
+         "json_array": list, "json_object": dict}
+
+
+def _problem(value, field):
+    if value is None:
+        return None if field.get("nullable") else "may not be null"
+    kind = field.get("type")
+    if kind and (not isinstance(value, TYPES[kind])
+                 or kind in ("integer", "real") and isinstance(value, bool)):
+        return "must be " + kind
+    if value == "" and not field.get("allow_empty"):
+        return "may not be empty"
+    if "enum" in field and value not in field["enum"]:
+        return f"{value!r} is outside its vocabulary"
+    return None
+
+
+def validate(records, schema, rules=()):
+    """Every problem in records against a schema: keys, fields, closed kinds, references.
+
+    Each rule is a callable(records) returning more messages, for project policy.
+    """
+    kinds, errors = load_schema(schema)["kinds"], []
+    for kind, spec in kinds.items():
+        seen, fields = set(), spec.get("fields", {})
+        for i, row in enumerate(records.get(kind, [])):
+            at = _at(row, kind, i)
+            errors += [f"{at}: missing required field {name!r}" for name, f in fields.items()
+                       if f.get("required") and name not in row]
+            unknown = sorted(set(row) - set(fields))
+            if spec.get("closed") and unknown:
+                errors.append(f"{at}: unknown field(s): {', '.join(unknown)}")
+            for name, f in fields.items():
+                problem = name in row and _problem(row[name], f)
+                if problem:
+                    errors.append(f"{at}: {name} {problem}")
+            rid = record_id(row, spec)
+            if rid is None:
+                errors.append(f"{at}: missing key {'|'.join(spec['key'])}")
+            elif rid in seen:
+                errors.append(f"{at}: duplicate key {rid!r}")
+            seen.add(rid)
+    errors += _dangling({k: v for k, v in records.items() if k in kinds}, kinds)
+    for rule in rules:
+        errors += rule(records)
+    return errors
+
+
+def write(directory, kind, rows, schema, shard="generated"):
+    """Write directory/<kind>/<shard>.jsonl sorted by key, one canonical object per line.
+
+    The shard is replaced atomically. Rows without a key or with a repeated key are refused.
+    """
+    spec = _kinds(schema)[kind]
+    keyed = sorted(((record_id(r, spec), r) for r in rows), key=lambda x: x[0] or "")
+    keys = [k for k, _ in keyed]
+    if None in keys or len(set(keys)) != len(keys):
+        raise ValueError("Missing or repeated key in " + kind)
+    path = Path(directory) / kind / f"{shard}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+                           for _, r in keyed), encoding="utf8")
+    tmp.replace(path)
+    return path
