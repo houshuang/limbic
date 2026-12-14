@@ -2,7 +2,7 @@
 import json
 import sys
 from pathlib import Path
-from . import changes, coverage, validate, fingerprint
+from . import changes, coverage, validate, fingerprint, unaccounted
 
 
 def report(book):
@@ -25,6 +25,7 @@ def report(book):
     out = dict(hash=fingerprint(book), coverage=totals)
     if "claims" in book:
         out["families"] = validate(book)
+        out["unaccounted"] = unaccounted(book)
     return out
 
 
@@ -34,3 +35,5 @@ if __name__ == "__main__":
     books = [json.loads(Path(p).read_bytes()) for p in sys.argv[1:]]
     results = [report(b) for b in books]
     print(json.dumps(results[0] if len(books) == 1 else changes(*books), indent=2))
+    if len(books) == 1 and results[0].get("unaccounted"):
+        sys.exit(1)

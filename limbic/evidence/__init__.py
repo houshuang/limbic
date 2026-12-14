@@ -201,10 +201,39 @@ def changes(before, after):
                                if c.get("reported_source") in dirty["sources"]
                                or dirty["anchors"].intersection(c["anchors"])
                                or dirty["passages"].intersection(c["passages"]))
-    for key in ("relations", "alignments"):
-        if fingerprint(before.get(key, [])) != fingerprint(after.get(key, [])):
+    for key in (before.keys() | after.keys()) - dirty.keys() - {"format"}:
+        old, new = before.get(key), after.get(key)
+        if fingerprint(old) == fingerprint(new):
+            continue
+        rows = [_by_id(v) for v in (old, new)]
+        if None in rows:
             dirty[key] = {"rebuild"}
+        else:
+            dirty[key] = {k for k in rows[0].keys() | rows[1].keys()
+                          if rows[0].get(k) != rows[1].get(k)}
     return {k: sorted(v) for k, v in dirty.items() if v}
+
+
+def _by_id(rows):
+    """Fingerprints by ID for a list of identified records, else None. A missing key is empty."""
+    if rows is None:
+        return {}
+    if (not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("id") for r in rows)
+            or len({r["id"] for r in rows}) != len(rows)):
+        return None
+    return {r["id"]: fingerprint(r) for r in rows}
+
+
+def unaccounted(book):
+    """Sources that no claim cites, no task targets and no disposition explains."""
+    pages = {p["id"]: p["source"] for p in book["pages"]}
+    spans = {a["id"]: pages.get(a["page"]) for a in book.get("anchors", [])}
+    claims = book.get("claims", [])
+    used = {spans.get(k) for c in claims for k in c["anchors"]}
+    used |= {c.get("reported_source") for c in claims}
+    used |= {t.get("target") for t in book.get("tasks", []) if isinstance(t, dict)}
+    return sorted(s["id"] for s in book["sources"]
+                  if s["id"] not in used and not str(s.get("disposition") or "").strip())
 
 
 def common_span(left_id, left, right_id, right, minimum=8):

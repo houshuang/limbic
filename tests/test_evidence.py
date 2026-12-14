@@ -89,3 +89,47 @@ class Evidence(unittest.TestCase):
         self.assertEqual(pair["left"]["quote"], "a King, then")
         self.assertEqual(pair["right"]["quote"], "a king then")
         self.assertIsNone(common_span("a", "same", "b", "same"))
+
+
+class ProjectRecords(unittest.TestCase):
+    """Keys a project adds to the graph must show up in the change report."""
+
+    def book(self):
+        b = fixture()
+        b.update(tasks=[dict(id="read-vol", target="vol", state="new")],
+                 reader_references=[dict(section="intro", url="urn:1")],
+                 reader_hash="abc")
+        return b
+
+    def test_added_keys_report_changed_ids(self):
+        b = self.book()
+        new = copy.deepcopy(b)
+        new["tasks"][0]["state"] = "done"
+        new["tasks"].append(dict(id="read-other", target="vol", state="new"))
+        self.assertEqual(changes(b, new), {"tasks": ["read-other", "read-vol"]})
+
+    def test_records_without_ids_and_scalars_ask_for_a_rebuild(self):
+        b = self.book()
+        new = copy.deepcopy(b)
+        new["reader_references"][0]["url"] = "urn:2"
+        new["reader_hash"] = "def"
+        self.assertEqual(changes(b, new), {"reader_references": ["rebuild"],
+                                           "reader_hash": ["rebuild"]})
+
+    def test_key_present_on_one_side_only(self):
+        b = self.book()
+        new = copy.deepcopy(b)
+        del new["tasks"]
+        self.assertEqual(changes(b, new), {"tasks": ["read-vol"]})
+
+    def test_sources_are_cited_queued_or_explained(self):
+        b = self.book()
+        self.assertEqual(report(b)["unaccounted"], [])
+        extra = dict(b["sources"][0], id="unread", expected=None)
+        b["sources"].append(extra)
+        self.assertEqual(report(b)["unaccounted"], ["unread"])
+        b["tasks"].append(dict(id="read-unread", target="unread", state="new"))
+        self.assertEqual(report(b)["unaccounted"], [])
+        b["tasks"].pop()
+        extra["disposition"] = "Same text as vol; not read separately."
+        self.assertEqual(report(b)["unaccounted"], [])

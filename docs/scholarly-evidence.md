@@ -37,6 +37,12 @@ The format is UTF-8 JSON, format 1. IDs are unique within each array.
 Retain original witnesses and store corrections separately. fingerprint hashes a
 canonical record. changes compares complete graphs and flags downstream dependencies.
 Regenerate derived views on any graph hash change, including custom fields.
+Keys a project adds are compared too: a list of records with unique IDs reports the changed IDs,
+anything else reports `rebuild`. Downstream invalidation covers only the built-in keys.
+
+Every source must be cited by a claim, targeted by a `tasks` row (`target` = source ID) or carry a
+`disposition` sentence saying why it is not read ("same text as the 1845 edition"). The inventory
+command lists the rest under `unaccounted` and exits 1.
 No rights are granted by the software. Honor the most restrictive contributing source.
 
 common_span(left_id, left, right_id, right) returns exact offsets for the longest shared word run, preserving each edition’s punctuation. Review these candidates individually. Correspondence of a sample says nothing about the rest of a scene.
