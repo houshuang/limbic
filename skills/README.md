@@ -41,3 +41,5 @@ pip install git+https://github.com/houshuang/limbic.git
 [National library](national-library/SKILL.md) searches the Norwegian National Library and turns an item into a complete page inventory with `scripts/nb_inventory.py`.
 
 [Archival research](archival-research/SKILL.md) covers exhaustive searches of archives and scanned record series: source classes, OCR misses, identity rules, negatives and access refusals.
+
+[Smart OCR](smart-ocr/SKILL.md) extracts faithful text from scans and PDFs with a benchmarked route (`scripts/smart_ocr.py`); standard library only, no limbic needed. Packaging notes are in its README.
