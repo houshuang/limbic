@@ -1,4 +1,4 @@
-"""Validate a local manifest or compare two evidence snapshots."""
+"""Validate a local manifest, compare two evidence snapshots, or freeze a source folder."""
 import json
 import sys
 from pathlib import Path
@@ -30,8 +30,12 @@ def report(book):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["freeze"]:
+        from .freeze import main
+        sys.exit(main(sys.argv[2:]))
     if len(sys.argv) not in (2, 3):
-        sys.exit("Usage: python -m limbic.evidence BOOK.json [NEW.json]")
+        sys.exit("Usage: python -m limbic.evidence BOOK.json [NEW.json]\n"
+                 "       python -m limbic.evidence freeze write|check MANIFEST --root DIR")
     books = [json.loads(Path(p).read_bytes()) for p in sys.argv[1:]]
     results = [report(b) for b in books]
     print(json.dumps(results[0] if len(books) == 1 else changes(*books), indent=2))
