@@ -136,6 +136,38 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(rec['readers']['flash-lite']['failure'], 'capped')
         self.assertEqual(rec['route'], 'vote')  # two readers that agree still vote
 
+    def test_page_refused_for_copyright_keeps_the_reader_that_answered(self):
+        page = 'The facts speak only when the historian calls on them'
+        answers = {'flash-lite': gemini('', finish='RECITATION'), 'flash': gemini('', finish='RECITATION'),
+                   'luna': openai(page), 'pro': gemini('', finish='RECITATION')}
+        code, rec, text, calls, d = self.run_pages(answers)
+        self.assertEqual(rec['route'], 'single-reader:luna')
+        self.assertEqual(text.strip(), page)
+        self.assertEqual(rec['refused_by'], ['flash-lite', 'flash', 'pro'])
+        self.assertIn('pro', calls)
+        self.assertEqual(code, 0)
+        summary = json.loads((d / 'out' / 'summary.json').read_text())
+        self.assertEqual(summary['failed'], [])
+        self.assertEqual(summary['check_by_eye'], [rec['page']])
+
+    def test_one_reader_left_by_errors_still_fails(self):
+        answers = {'flash-lite': gemini('', finish='RECITATION'), 'flash': gemini('a b', finish='MAX_TOKENS'),
+                   'luna': openai('a b c'), 'pro': gemini('', finish='RECITATION')}
+        code, rec, _, _, _ = self.run_pages(answers)
+        self.assertEqual(rec['route'], 'failed')
+        self.assertEqual(code, 1)
+
+    def test_page_two_readers_find_empty_is_blank_and_not_escalated(self):
+        answers = {'flash-lite': gemini('Chapter 1 The Historian and his Facts'), 'flash': gemini(''),
+                   'luna': openai(''), 'pro': gemini('should not be asked')}
+        code, rec, text, calls, d = self.run_pages(answers)
+        self.assertEqual(rec['route'], 'blank')
+        self.assertEqual(text.strip(), '')
+        self.assertNotIn('pro', calls)
+        self.assertEqual(code, 0)
+        summary = json.loads((d / 'out' / 'summary.json').read_text())
+        self.assertEqual(summary['check_by_eye'], [rec['page']])
+
     def test_both_column_modes_are_reported(self):
         answers = {'flash-lite': gemini('a b c'), 'flash': gemini('a x c'), 'luna': openai('a y c'), 'pro': gemini('a b c')}
         _, rec, _, calls, d = self.run_pages(answers, ['--columns', 'both'])

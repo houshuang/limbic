@@ -198,6 +198,15 @@ def parse(reader: Reader, raw: dict) -> tuple[str, str | None, int, int]:
     return text, fail, u.get("input_tokens", 0), u.get("output_tokens", 0)
 
 
+# Finish reasons that mean the model declined the page (Gemini's copyright filter is RECITATION), not that it misread it
+_DECLINED = {"finish:RECITATION", "finish:SAFETY", "finish:PROHIBITED_CONTENT", "finish:BLOCKLIST", "finish:SPII",
+             "finish:IMAGE_SAFETY", "incomplete:content_filter", "stop:refusal", "refused"}
+
+
+def declined(failure: str | None) -> bool:
+    return failure in _DECLINED
+
+
 _REFUSAL = re.compile(r"(I can(no|')t (help|transcribe|provide|reproduce)|I'm (unable|not able)|I (won't|will not) (transcribe|reproduce))", re.I)
 
 
@@ -751,10 +760,16 @@ def process(path: Path, out_dir: Path, args, cache: Cache, spend: Spend) -> dict
     else:
         vtext, vspans = "", []
         record["vote"] = {"failed": f"only {len(ok)} reader(s) answered"}
-    needs = (not v) or bool(vspans)
+    # Two readers finding nothing outvote a third that wrote something: a blank page invites invented text
+    empty = [k for k, r in reads.items() if r["failure"] == "empty"]
+    blank = len(empty) >= 2 and len(ok) <= 1
+    if blank:
+        record["vote"] = {"blank": f"{len(empty)} readers found no text",
+                          "lone_reading_words": {k: reads[k]["words"] for k in ok}}
+    needs = not blank and ((not v) or bool(vspans))
     text, spans = vtext, [{"start": s["start"], "end": s["end"], "reading": vtext[s["start"]:s["end"]],
                            "alternatives": s["alternatives"]} for s in vspans]
-    route = "vote" if not needs else "vote-unsure"
+    route = "blank" if blank else "vote" if not needs else "vote-unsure"
     if needs and args.escalate != "none":
         reader = ESCALATE[args.escalate]
         modes = {"off": [False], "on": [True], "both": [False, True]}[args.columns]
@@ -779,7 +794,16 @@ def process(path: Path, out_dir: Path, args, cache: Cache, spend: Spend) -> dict
                                                 "column_rule_text": f"{stem}.column-rule.txt"}
         else:
             route = "escalation-failed"
-    if not text:
+    refused = [k for k, r in reads.items() if declined(r["failure"])] + \
+              [ESCALATE[args.escalate].name for r in record.get("escalation", {}).values()
+                  if isinstance(r, dict) and declined(r.get("failure"))][:1]
+    if refused:
+        record["refused_by"] = refused
+    # A page every other reader declined (not misread) keeps the one reading there is, for checking by eye
+    if not text and len(ok) == 1 and all(declined(r["failure"]) for k, r in reads.items() if k not in ok):
+        (only,) = ok
+        text, route, spans = ok[only], f"single-reader:{only}", []
+    if not text and not blank:
         route = "failed"
     record.update(route=route, unsure_spans=spans, **furniture(text))
     record["cost_usd"] = round(sum(r["cost_usd"] for r in reads.values() if not r["cache_hit"]) +
@@ -859,7 +883,8 @@ def main(argv=None) -> int:
                "cost_in_folder_usd": round(sum(r.get("cost_usd", 0) for r in records), 4),
                "routes": dict(Counter(r["route"] for r in records)),
                "columns": dict(Counter(r.get("columns") for r in records if r["route"].startswith("escalated"))),
-               "failed": [r["page"] for r in records if r["route"] in ("failed", "escalation-failed")]}
+               "failed": [r["page"] for r in records if r["route"] in ("failed", "escalation-failed")],
+               "check_by_eye": [r["page"] for r in records if r["route"] == "blank" or r["route"].startswith("single-reader")]}
     (args.out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=1))
     return 1 if summary["failed"] or skipped else 0
