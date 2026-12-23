@@ -27,6 +27,22 @@ Læreren fører dagbok over alle forsømmelser
 og sender hvert halvår beretning til skolestyret.'''
 
 
+# flags b in «bjemmet», as the real program would where the ink shows h
+STUB = f'''#!{sys.executable}
+import json, pathlib, sys
+a = sys.argv[1:]
+rows = [json.loads(l) for l in open(a[a.index('--rulings') + 1], encoding='utf-8')]
+if a[0] == 'check':
+    out = pathlib.Path(a[a.index('--out') + 1]); out.mkdir()
+    mine = {{pathlib.Path(x).stem for x in a if x.endswith('.png')}}
+    with open(out / 'flags.tsv', 'w', encoding='utf-8') as fh:
+        fh.write('page\\tline\\tkind\\thas\\tfits\\tletter\\ttext\\n')
+        for r in rows:
+            if r['page'] in mine and 'bjem' in r['text']:
+                fh.write('\\t'.join([r['page'], r['id'], 'swap', 'b', 'h', str(len(r['text'][:r['text'].index('bjem')].replace(' ', ''))), r['text']]) + '\\n')
+'''
+
+
 def alto(text: str) -> str:
     out = ['<alto xmlns="http://www.loc.gov/standards/alto/ns-v3#"><Layout><Page WIDTH="1000" HEIGHT="1500"><PrintSpace>']
     for n, line in enumerate(text.split('\n')):
@@ -46,10 +62,10 @@ class Job:
         for name in ('img', 'text'):
             (self.root / name).mkdir()
         for page, text in pages.items():
-            (self.root / 'img' / f'{page}.png').write_bytes(b'')
+            (self.root / 'img' / f'{page}.png').write_bytes(page.encode())
             (self.root / 'text' / f'{page}.txt').write_text(text, encoding='utf-8')
-            for model, reading in (('dan', first or PAGE), ('script-Fraktur', second or PAGE)):
-                f = self.root / 'out' / 'alto' / model / f'{page}.xml'
+            for model, reading in (('dan', first or PAGE), ('script/Fraktur', second or PAGE)):
+                f = lc.alto_path(self.root / 'img' / f'{page}.png', model, self.root / 'out')
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_text(alto(reading), encoding='utf-8')
 
@@ -83,6 +99,25 @@ class MissingTextTests(unittest.TestCase):
         self.assertEqual([r['kind'] for r in got], ['extra'])
         self.assertIn(got[0]['text_line'], (3, 4))
 
+    def test_repeats_at_the_top_and_a_page_given_twice_are_reported(self):
+        lines = PAGE.split('\n')
+        for text in (lines[0] + '\n' + PAGE, '\n'.join(lines[:3]) + '\n' + PAGE):
+            self.assertEqual([r['kind'] for r in self.report(text)['reports']], ['extra'])
+        twice = self.report(PAGE + '\n' + PAGE)
+        self.assertTrue(twice['reports'] or twice['not_compared'])
+
+    def test_a_heading_the_ocr_missed_is_not_a_repeat(self):
+        self.assertEqual(self.report('Plan for folkeskolen i Hamar\n' + PAGE)['reports'], [])
+
+    def test_a_gap_that_an_unusable_second_reading_cannot_confirm_is_listed(self):
+        got = self.report('\n'.join(PAGE.split('\n')[:2]), second='xq zzv kkw\nqqp wwx')
+        self.assertEqual((got['reports'], got['not_compared']), ([], ['p1']))
+
+    def test_line_numbers_count_blank_lines_at_the_top(self):
+        lines = PAGE.split('\n')
+        got = self.report('\n\n\n' + '\n'.join(lines[:3] + lines[2:]))['reports']
+        self.assertIn(got[0]['text_line'], (6, 7))
+
     def test_a_gap_only_one_reading_supports_is_not_reported(self):
         lines = PAGE.split('\n')
         short = '\n'.join(lines[:2] + lines[3:])
@@ -112,7 +147,20 @@ class MissingTextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             job = Job(d, {'p1': PAGE, 'p2': PAGE})
             (job.root / 'text' / 'p2.txt').unlink()
-            self.assertEqual(job.run()['no_text_file'], ['p2'])
+            (job.root / 'text' / 'p3.txt').write_text(PAGE, encoding='utf-8')
+            got = job.run()
+            self.assertEqual((got['no_text_file'], got['no_image']), (['p2'], ['p3']))
+
+    def test_every_image_type_of_the_main_script_is_taken(self):
+        self.assertLessEqual({'.webp', '.gif', '.bmp', '.tif', '.jpg'}, lc.IMAGE_SUFFIXES)
+
+    def test_a_reading_belongs_to_the_image_bytes_not_the_page_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d) / 'a' / 'p1.png', Path(d) / 'b' / 'p1.png'
+            for f in (a, b):
+                f.parent.mkdir()
+                f.write_bytes(str(f.parent.name).encode())
+            self.assertNotEqual(lc.alto_path(a, 'dan', Path(d)), lc.alto_path(b, 'dan', Path(d)))
 
 
 class PlacingTests(unittest.TestCase):
@@ -135,19 +183,28 @@ class PlacingTests(unittest.TestCase):
 class LetterTests(unittest.TestCase):
     WRONG = PAGE.replace('hjemmet', 'bjemmet')
 
-    def hits(self, has, fits, text, reading, kind='swap', fraktur=False):
+    def hits(self, has, fits, text, reading, kind='swap', fraktur=False, place=None):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / 'a.xml'
             f.write_text(alto(reading), encoding='utf-8')
             lines = lc.read_alto(f)[1]
         rows = {'p': lc.place(lines, text)}
         at = next(i for i, (a, b) in enumerate(zip(text, reading)) if a != b)
+        at = len(text[:at].replace(' ', '')) if place is None else place
         flags = {('p', 'line_0'): [{'kind': kind, 'has': has, 'fits': fits, 'letter': str(at)}]}
         return lc.letter_hits(rows, {'p': lc.other_reading(lines, lines)}, flags, True, fraktur)
 
     def test_reported_only_when_ink_and_reading_name_the_same_letter(self):
         self.assertEqual(self.hits('b', 'h', self.WRONG, PAGE), {('p', 'line_0', 19): ('b', 'h')})
         self.assertEqual(self.hits('b', 'k', self.WRONG, PAGE), {})
+
+    def test_places_are_counted_as_overlay_proof_counts_them(self):
+        """It numbers pieces of type without spaces, and ff, fi, fl, ffi and ffl are one piece each."""
+        right = 'De offentlige skoler skal gi elevene undervisning'
+        wrong = right.replace('elevene', 'elcvene')
+        self.assertEqual(self.hits('c', 'e', wrong, right, place=25), {('p', 'line_0', wrong.index('cvene')): ('c', 'e')})
+        # in a word set with wide spaces the letters stand apart
+        self.assertEqual(self.hits('c', 'e', wrong, right, place=26), {('p', 'line_0', wrong.index('cvene')): ('c', 'e')})
 
     def test_long_s_and_i_j_are_left_out_only_in_fraktur(self):
         for has, fits in (('s', 'f'), ('I', 'J'), ('J', 'I')):
@@ -163,27 +220,38 @@ class LetterTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == 'nt', 'uses a shell stub')
     def test_letter_run_from_start_to_report(self):
-        """The stub flags b on line_0 of every page it is given, as the real program would where the ink shows h."""
         with tempfile.TemporaryDirectory() as d:
             job = Job(d, {**{f'p{n}': self.WRONG if n == 2 else PAGE for n in range(1, 5)}, 'p5': ''})   # p5: no text
             stub = job.root / 'overlay-proof'
-            stub.write_text(f'''#!{sys.executable}
-import json, pathlib, sys
-a = sys.argv[1:]
-rows = [json.loads(l) for l in open(a[a.index('--rulings') + 1], encoding='utf-8')]
-if a[0] == 'check':
-    out = pathlib.Path(a[a.index('--out') + 1]); out.mkdir()
-    mine = {{pathlib.Path(x).stem for x in a if x.endswith('.png')}}
-    with open(out / 'flags.tsv', 'w', encoding='utf-8') as fh:
-        fh.write('page\\tline\\tkind\\thas\\tfits\\tletter\\ttext\\n')
-        for r in rows:
-            if r['page'] in mine and 'bjem' in r['text']:
-                fh.write('\\t'.join([r['page'], r['id'], 'swap', 'b', 'h', str(r['text'].index('bjem')), r['text']]) + '\\n')
-''')
+            stub.write_text(STUB)
             stub.chmod(0o755)
             got = job.run('--letters', '--overlay', str(stub))
             letters = [r for r in got['reports'] if r['check'] == 'letter']
             self.assertEqual([(r['page'], r['text_line'], r['text_has'], r['ink_fits']) for r in letters], [('p2', 1, 'b', 'h')])
+
+    @unittest.skipIf(os.name == 'nt', 'uses a shell stub')
+    def test_page_overlay_cannot_set_is_named_and_the_others_are_checked(self):
+        with tempfile.TemporaryDirectory() as d:
+            job = Job(d, {f'p{n}': self.WRONG if n == 2 else PAGE for n in range(1, 6)})
+            stub = job.root / 'overlay-proof'
+            stub.write_text(STUB.replace('mine =', "sys.exit('no line could be set') if any('p4' in x for x in a) else None\n    mine ="))
+            stub.chmod(0o755)
+            got = job.run('--letters', '--overlay', str(stub))
+            self.assertEqual([r['page'] for r in got['reports']], ['p2'])
+            self.assertEqual(got['letters_not_checked'], ['p4'])
+
+    @unittest.skipIf(os.name == 'nt', 'uses a shell stub')
+    def test_nothing_in_the_output_folder_is_deleted(self):
+        with tempfile.TemporaryDirectory() as d:
+            job = Job(d, {f'p{n}': PAGE for n in range(1, 5)})
+            keep = job.root / 'out' / 'overlay' / 'text' / 'mine.txt'
+            keep.parent.mkdir(parents=True)
+            keep.write_text('x')
+            stub = job.root / 'overlay-proof'
+            stub.write_text(STUB)
+            stub.chmod(0o755)
+            job.run('--letters', '--overlay', str(stub))
+            self.assertTrue(keep.exists())
 
     @unittest.skipIf(os.name == 'nt', 'uses a shell stub')
     def test_failed_letter_run_keeps_the_text_reports_and_says_so(self):

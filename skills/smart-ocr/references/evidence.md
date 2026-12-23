@@ -34,17 +34,18 @@ Planted errors caught, with no outside word list:
 
 | Planted | 27 plans | 206 benchmark pages, shipped route |
 |---|---|---|
-| Missing line | 528 of 574 | 119 of 129 |
-| Repeated line | 533 of 574 | 115 of 129 |
-| Two missing words | 442 of 571 | 84 of 128 |
-| One missing word | 422 of 573 | 86 of 129 |
+| Missing line | 526 of 578 | 120 of 130 |
+| Repeated line | 541 of 578 | 117 of 130 |
+| Two missing words | 465 of 576 | 86 of 128 |
+| One missing word | 413 of 577 | 87 of 130 |
 | One wrong letter (prototype of the same rule, 23 plans) | 1,029 of 1,295 | not run |
 
 - **Text check on the plans:** 83 reports. One real fault, a page cut off after two lines (about 28 lines lost), gave five of them; a sample of the rest was checked and was false. An earlier version took its known words only from the document itself and missed that page in a four-page document, so a word both Tesseract models read on the page now counts as known.
-- **Text check on the shipped route:** three of the 206 pages had a dropped line by the benchmark's scoring. One was reported and two were listed as not comparable. Of 14 pages with an added line, four were reported and five not comparable. There were 45 reports, over half on table pages and nearly all false. Forty-two pages, mostly tables, could not be compared.
+- **Text check on the shipped route:** three of the 206 pages had a dropped line by the benchmark's scoring. One was reported and two were listed as not comparable. Of 14 pages with an added line, four were reported and five not comparable. There were 45 reports, over half on table pages and nearly all false. Forty-three pages, mostly tables, could not be compared.
 - **Letter check on the plans (prototype):** 68 reports on 23 plans: 16 reading errors, 11 misprints or damaged letters that the transcription had put right, 41 false.
-- **Letter check on the shipped route:** four books, 137 pages, 29 letter reports, all looked up on the scans: 14 reading errors, 5 misprints or damaged letters put right, 1 undecided, 9 false. Thirteen of the errors were in one Fraktur book of 47 pages, among them *spirende* for *kimende* and *Realisme* for *Realismus*. The script had marked only 2 of the 14 as unsure; twelve were on pages Gemini Pro had reread. One of the four books gave no report.
+- **Letter check on the shipped route:** four books, 137 pages, 30 letter reports, all looked up on the scans: 15 reading errors, 5 misprints or damaged letters put right, 1 undecided, 9 false. Fourteen of the errors were in one Fraktur book of 47 pages, among them *spirende* for *kimende* and *Realisme* for *Realismus*. The script had marked only 2 of the 15 as unsure; thirteen were on pages Gemini Pro had reread. One of the four books gave no report.
 - **Tuned on the same pages:** the rule that ignores *ø* read as *o* was added after those four books and removed 10 false reports, so the share of true reports there is flattering. The Fraktur I/J rule was likewise added after the plans.
+- **Both models must read the print.** On a 14-page Fraktur plan where the Danish model agreed with only 56% of the words, 5 of 13 missing lines were caught; the letter check, which leans on the better model, still caught 30 of 35.
 - **Limits:** planted errors are single changes in long lines. Faint print lowered the catch rate for letters to 62% on one plan. No language but Norwegian and Danish, no handwriting and no modern multi-column book was tested.
 
 ## Nine-page print pilot, 1 October 2026

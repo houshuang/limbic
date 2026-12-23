@@ -21,6 +21,7 @@ import argparse
 import csv
 import difflib
 import functools
+import hashlib
 import json
 import os
 import random
@@ -28,6 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -35,7 +37,7 @@ from pathlib import Path
 from typing import NamedTuple
 from xml.etree import ElementTree
 
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".gif", ".bmp"}     # as smart_ocr.py
 PAIR = 0.45        # a scan line and a text line less alike than this are left unpaired
 LEARN_PAGES = 8
 MIN_LETTER_PAGES = 4
@@ -95,13 +97,19 @@ def read_alto(path: Path) -> tuple[int, list[Line]]:
     return width, lines
 
 
+def alto_path(image: Path, model: str, out: Path) -> Path:
+    """Where the reading of these image bytes is kept."""
+    digest = hashlib.sha256(image.read_bytes()).hexdigest()[:12]
+    return out / "alto" / model.replace("/", "-") / f"{image.stem}-{digest}.xml"
+
+
 def tesseract(image: Path, model: str, out: Path) -> Path:
-    """Read one page with one model; a finished reading newer than the image is kept."""
-    target = out / "alto" / model.replace("/", "-") / f"{image.stem}.xml"
-    if target.exists() and target.stat().st_mtime >= image.stat().st_mtime:
+    """Read one page with one model; a finished reading is kept."""
+    target = alto_path(image, model, out)
+    if target.exists():
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
-    part = target.with_name(image.stem + ".part")
+    part = target.with_suffix(".part")
     done = subprocess.run(["tesseract", str(image), str(part), "-l", model, "alto"], capture_output=True, text=True,
                           env={**os.environ, "OMP_THREAD_LIMIT": "1"})
     made = part.with_name(part.name + ".xml")
@@ -206,6 +214,12 @@ class Gap(NamedTuple):
     where: tuple
 
 
+def repeated(T: list[Tok], i: int, j: int) -> bool:
+    """Whether words at the very top or foot also stand elsewhere on the page; else they may be a heading the OCR missed."""
+    elsewhere = Counter(w.norm for w in T[:i] + T[j:])
+    return j - i >= 3 and sum((Counter(w.norm for w in T[i:j]) & elsewhere).values()) >= .8 * (j - i)
+
+
 def gaps(T: list[Tok], O: list[Tok], vocab: Counter) -> list[Gap] | None:
     """Places where one side has words the other lacks; None when the page cannot be compared."""
     pairs = align_words(T, O)
@@ -226,24 +240,28 @@ def gaps(T: list[Tok], O: list[Tok], vocab: Counter) -> list[Gap] | None:
         after = raw(T[max(0, a - 3):a + 1])
         if (lost and len(lost) >= .5 * len(o) and len(o) - len(t) >= 1) or (len(real) >= 3 and len(o) - len(t) >= 3):
             out.append(Gap("missing", raw(o), raw(t), after, a, sum((w.where for w in o), ())))
-        elif len(t) >= 2 and len(o) <= len(t) // 3 and a >= 0 and c < len(T):
+        elif len(t) >= 2 and len(o) <= len(t) // 3 and ((a >= 0 and c < len(T)) or repeated(T, a + 1, c)):
             out.append(Gap("extra", raw(o), raw(t), after, a, sum((w.where for w in t), ())))
     return out
 
 
 def confirmed(text: str, first: list[Tok], second: list[Tok], uncropped: list[Tok], vocab: Counter) -> list[Gap] | None:
-    """Gaps against the better reading that the other reading also supports."""
+    """Gaps against the better reading that the other reading also supports; None when that cannot be told."""
     T = text_words(text)
     found = gaps(T, first, vocab)
+    if found is None:
+        return None
+    gaps2, gaps_full = gaps(T, second, vocab), None
+    if gaps2 is None and (found or len(first) - len(T) >= 5):      # something may be missing and nothing can confirm it
+        return None
     if not found:
-        return found
+        return []
     pairs = align_words(T, first)
     used, paired = {j for _, j in pairs}, {i for i, _ in pairs}
     used2 = {j for _, j in align_words(T, second)}
     loose1 = [w.norm for j, w in enumerate(first) if j not in used]
     loose2 = [w.norm for j, w in enumerate(second) if j not in used2]
     unpaired = ["" if i in paired else w.norm for i, w in enumerate(T)]
-    gaps2, gaps_full = gaps(T, second, vocab) or [], None
     has = lambda w, words: any(like(w, x) for x in words)
     words = lambda s: [norm(q) for q in s.split() if len(norm(q)) > 1]
 
@@ -283,7 +301,7 @@ def confirmed(text: str, first: list[Tok], second: list[Tok], uncropped: list[To
 def plant_words(text: str, rng: random.Random):
     """Copies of a page with one known fault each: (kind, text)."""
     lines = text.split("\n")
-    ok = [i for i, l in enumerate(lines) if len(l) >= 40 and "|" not in l and ".." not in l and 0 < i < len(lines) - 1]
+    ok = [i for i, l in enumerate(lines) if len(l) >= 40 and "|" not in l and ".." not in l]
     if len(ok) < 4:
         return
     for kind, n in (("one missing word", 1), ("missing line", 0), ("two missing words", 2), ("repeated line", 0)):
@@ -390,7 +408,7 @@ class Row(NamedTuple):
 def place(lines: list[Line], text: str) -> list[Row]:
     seq = sorted(lines, key=lambda l: ((l.box[1] + l.box[3]) / 2, l.box[0]))
     ocr = [l.text for l in seq]
-    rows = [(n, unicodedata.normalize("NFC", s)) for n, s in enumerate(text.splitlines(), 1) if s.strip()]
+    rows = [(n, unicodedata.normalize("NFC", s)) for n, s in enumerate(text.split("\n"), 1) if s.strip()]
     rows = resplit(ocr, rows)
     got = dict(match_lines(ocr, [s for _, s in rows]))
     return [Row(l, rows[got[i]][1], rows[got[i]][0]) if i in got else Row(l, "", 0) for i, l in enumerate(seq)]
@@ -423,6 +441,25 @@ def other_letters(text: str, ocr: str) -> dict[int, set[str]]:
     return out
 
 
+LIGATURES = ("ffi", "ffl", "ff", "fi", "fl")
+
+
+def places(text: str, n: int) -> list[int]:
+    """Where overlay-proof's piece of type number `n` can stand in the line. It counts without spaces, and takes a
+    ligature as one piece except in a word set with wide spaces, which its flags do not tell."""
+    found = []
+    for ligatures in (True, False):
+        i = count = 0
+        while i < len(text):
+            piece = next((g for g in LIGATURES if ligatures and text.startswith(g, i)), text[i])
+            if not text[i].isspace() and not unicodedata.combining(text[i]):
+                if count == n and i not in found:
+                    found.append(i)
+                count += 1
+            i += len(piece)
+    return found
+
+
 # differences that never held up on the scans: a thin stroke or dots lost from the ink, and Fraktur's long s and I/J
 LOST_STROKE = {("ø", "o"), ("ö", "o"), ("Ø", "O"), ("Ö", "O")}
 FRAKTUR_ALIKE = {("s", "f"), ("I", "J"), ("J", "I")}
@@ -440,14 +477,11 @@ def letter_hits(rows, second, flags, use_first: bool, fraktur: bool) -> dict[tup
             readings = [row.line.text.replace("ſ", "s"), second[page].get(row.line.id, "")]
             others = [other_letters(t, r) if r and ratio(t, r) > .6 else None for r in readings]
             main = others[0 if use_first else 1] or {}
-            solid = [i for i, c in enumerate(t) if c != " "]
             for f in flags.get((page, row.line.id), []):
-                c, n = f["has"], int(f["letter"] or 0)
-                if not c.isalpha():
+                c, at = f["has"], [i for i in places(t, int(f["letter"] or 0)) if t[i] == f["has"]]
+                if not c.isalpha() or not at:
                     continue
-                i = n if n < len(t) and t[n] == c else solid[n] if n < len(solid) and t[solid[n]] == c else None
-                if i is None:
-                    continue
+                i = next((i for i in at if i in main), at[0])
                 if f["kind"] == "swap" and f["fits"] in main.get(i, ()):
                     if (c, f["fits"]) not in LOST_STROKE and not (fraktur and (c, f["fits"]) in FRAKTUR_ALIKE):
                         hits[page, row.line.id, i] = (c, f["fits"])
@@ -482,10 +516,8 @@ def plant_letters(texts: dict[str, str], rng: random.Random) -> tuple[dict[str, 
 
 
 def overlay_flags(program: str, images: dict[str, Path], altos: dict[str, Path], rows, folder: Path, workers: int):
-    """Learn the type from the pages with most running text, then fit every page. (page, line id) -> flags."""
-    if folder.exists():
-        shutil.rmtree(folder)
-    folder.mkdir(parents=True)
+    """Learn the type from the pages with most running text, then fit every page. `folder` is new and empty.
+    Returns (page, line id) -> flags, and the pages that could not be fitted."""
     scans = {}
     for p, image in images.items():
         scans[p] = folder / (p + image.suffix.lower())
@@ -508,35 +540,54 @@ def overlay_flags(program: str, images: dict[str, Path], altos: dict[str, Path],
             raise RuntimeError(f"overlay-proof {args[0]} failed: {done.stderr.strip()[-400:]}")
 
     kind = folder / "type.npz"
-    run("learn", *(scans[p] for p in sorted(sorted(scans, key=weight)[-LEARN_PAGES:])), "--type", kind)
-    parts = [part for k in range(workers) if (part := list(scans.values())[k::workers])]
+    learn = [p for p in sorted(scans, key=weight) if weight(p)][-LEARN_PAGES:]
+    if not learn:
+        raise RuntimeError("no page has running text to learn the type from")
+    run("learn", *(scans[p] for p in sorted(learn)), "--type", kind)
+
+    def check(pages, name):
+        """The folders of finished checks and the pages that failed; one bad page must not take others with it."""
+        try:
+            run("check", *(scans[p] for p in pages), "--type", kind, "--out", folder / name)
+            return [folder / name], {}
+        except RuntimeError as e:
+            if len(pages) == 1:
+                return [], {pages[0]: str(e)}
+            done = [check([p], f"{name}-{p}") for p in pages]
+            return sum((d for d, _ in done), []), {p: why for _, bad in done for p, why in bad.items()}
+
+    parts = [part for k in range(workers) if (part := list(scans)[k::workers])]
     with ThreadPoolExecutor(workers) as pool:
-        list(pool.map(lambda k: run("check", *parts[k], "--type", kind, "--out", folder / f"part{k}"), range(len(parts))))
+        done = list(pool.map(check, parts, (f"part{k}" for k in range(len(parts)))))
+    failed = {p: why for _, bad in done for p, why in bad.items()}
+    if len(failed) == len(scans):
+        raise RuntimeError(next(iter(failed.values())))
     flags = defaultdict(list)
-    for k in range(len(parts)):
-        with open(folder / f"part{k}" / "flags.tsv", encoding="utf-8") as fh:
+    for finished in (f for d, _ in done for f in d):
+        with open(finished / "flags.tsv", encoding="utf-8") as fh:
             for f in csv.DictReader(fh, delimiter="\t"):
                 if f["kind"] in ("swap", "unseen"):
                     flags[f["page"], f["line"]].append(f)
-    return flags
+    return flags, sorted(failed)
 
 
-def check_letters(program, images, texts, altos, seconds, use_first, fraktur, out, workers, seed) -> tuple[list[dict], dict | None]:
+def check_letters(program, images, texts, altos, seconds, use_first, fraktur, workers, seed) -> tuple[list[dict], list[str], dict | None]:
     lines = {p: read_alto(a)[1] for p, a in altos.items()}
     second = {p: other_reading(lines[p], read_alto(seconds[p])[1]) for p in lines}
 
-    def one(texts, folder, workers):
+    def one(texts, workers):
         rows = {p: place(lines[p], texts[p]) for p in texts}
-        flags = overlay_flags(program, images, altos, rows, folder, workers)
-        return rows, letter_hits(rows, second, flags, use_first, fraktur)
+        with tempfile.TemporaryDirectory(prefix="local-checks-") as folder:
+            flags, failed = overlay_flags(program, images, altos, rows, Path(folder), workers)
+        return rows, letter_hits(rows, second, flags, use_first, fraktur), failed
 
     new, key = plant_letters(texts, random.Random(seed)) if seed is not None else ({}, [])
     together = 2 if seed is not None and workers > 1 else 1
     with ThreadPoolExecutor(together) as pool:
-        planted = pool.submit(one, new, out / "overlay" / "planted", max(1, workers // together)) if new else None
-        rows, hits = pool.submit(one, texts, out / "overlay" / "text", max(1, workers // together)).result()
+        planted = pool.submit(one, new, max(1, workers // together)) if new else None
+        rows, hits, failed = pool.submit(one, texts, max(1, workers // together)).result()
         if planted:
-            rows2, hits2 = planted.result()
+            rows2, hits2, _ = planted.result()
     by_id, reports = {(p, r.line.id): r for p, placed in rows.items() for r in placed}, []
     for (p, line, i), (has, ink) in sorted(hits.items()):
         r = by_id[p, line]
@@ -546,11 +597,11 @@ def check_letters(program, images, texts, altos, seconds, use_first, fraktur, ou
                         "context": r.text[max(0, i - 20):i] + "[" + has + "]" + r.text[i + 1:i + 20],
                         "box": [int(max(x0, x - 150)), y0, int(min(x1, x + 150)), y1]})
     if seed is None:
-        return reports, None
+        return reports, failed, None
     placed = {(p, r.number, r.text): r.line.id for p, rs in rows2.items() for r in rs if r.text}
     caught = [(k["page"], line, k["at"]) in hits2 for k in key
               if (line := placed.get((k["page"], k["number"], unicodedata.normalize("NFC", k["line"]))))]
-    return reports, {"caught": sum(caught), "planted": len(caught)}
+    return reports, failed, {"caught": sum(caught), "planted": len(caught)}
 
 
 # ---------------------------------------------------------------- command line
@@ -592,7 +643,8 @@ def main(argv=None) -> int:
                          "in its own environment, then --overlay <environment>/bin/overlay-proof")
     images = collect(a.pages)
     no_text = [p for p in images if not (a.text / f"{p}.txt").exists()]
-    texts = {p: (a.text / f"{p}.txt").read_text(encoding="utf-8-sig").strip() for p in images if p not in no_text}
+    texts = {p: (a.text / f"{p}.txt").read_text(encoding="utf-8-sig").rstrip() for p in images if p not in no_text}
+    no_image = sorted(f.stem for f in a.text.glob("*.txt") if f.stem not in images and not f.stem.endswith(".column-rule"))
     if not texts:
         raise SystemExit(f"no <page>.txt in {a.text} matches the images")
     a.out.mkdir(parents=True, exist_ok=True)
@@ -618,7 +670,7 @@ def main(argv=None) -> int:
     else:
         done = [check_words(w) for w in work]
     reports = [r for d in done for r in d["reports"]]
-    result = {"pages": len(texts), "models": fit, "no_text_file": no_text,
+    result = {"pages": len(texts), "models": fit, "no_text_file": no_text, "no_image": no_image,
               "not_compared": [d["page"] for d in done if not d["compared"]]}
     if a.measure:
         tally = defaultdict(lambda: {"caught": 0, "planted": 0})
@@ -635,12 +687,13 @@ def main(argv=None) -> int:
         else:
             geometry = models[1]            # the lines the text is laid on; the other model is matched to them
             try:
-                found, measured = check_letters(
+                found, failed, measured = check_letters(
                     program, {p: images[p] for p in filled}, filled, {p: altos[geometry][p] for p in filled},
-                    {p: altos[models[0]][p] for p in filled}, best == geometry, "frak" in best.lower(), a.out, a.workers,
+                    {p: altos[models[0]][p] for p in filled}, best == geometry, "frak" in best.lower(), a.workers,
                     1 if a.measure else None)
             except RuntimeError as e:           # the text reports are still good
-                found, measured, result["letters_skipped"] = [], None, str(e)
+                found, failed, measured, result["letters_skipped"] = [], [], None, str(e)
+            result["letters_not_checked"] = failed
             reports += found
             if measured:
                 result["measured"]["wrong letter"] = measured
@@ -650,7 +703,8 @@ def main(argv=None) -> int:
     print(f"{len(texts)} pages; Tesseract agrees with the text on " + ", ".join(f"{v:.0%} of words ({m})" for m, v in fit.items()))
     for kind, m in result.get("measured", {}).items():
         print(f"planted errors caught, {kind}: {m['caught']} of {m['planted']}")
-    for label, pages in (("no text file", no_text), ("could not be compared, check by eye", result["not_compared"])):
+    for label, pages in (("no text file", no_text), ("text without an image", no_image),
+                         ("letters could not be checked", result.get("letters_not_checked")), ("could not be compared, check by eye", result["not_compared"])):
         if pages:
             print(f"{label}: {', '.join(pages)}")
     if "letters_skipped" in result:
