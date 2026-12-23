@@ -56,6 +56,21 @@ When you read or repair a span yourself, look at the pixels with complete glyphs
 
 Keep a correction record: location, before and after, evidence, remaining doubt. `scripts/ocr_diff.py raw.txt candidate.txt --output diff.json` writes a bounded literal line diff for that; it does not correct or score anything.
 
+## Check a finished text with local tools
+
+`scripts/local_checks.py` compares finished transcriptions, from any route, with the scans. It is free, changes no text and lists places to look at in `report.json`, with a box on the image or a line number.
+
+```sh
+python3 <skill-directory>/scripts/local_checks.py PAGES_OR_FOLDER --text OUT_DIR --out CHECK_DIR [--models dan,script/Fraktur] [--letters --overlay PATH] [--measure]
+```
+
+- **Missing or repeated text** needs only Tesseract. Run it on any multi-page transcription in running text, above all one read by an agent or a single model: it found a page cut off after two lines. The script route seldom drops text, so there it is a safety net.
+- **Wrong letters** (`--letters`) is for four or more pages of running text in one typeface, when exact spelling matters. It finds what readers get wrong together and therefore never mark unsure: modernised spelling, silently corrected misprints, a plausible word in place of the printed one. Allow 5–15 seconds a page. Install [overlay-proof](https://github.com/johnhboyer-sys/OCR-overlay-proof) in its own environment and pass `<environment>/bin/overlay-proof`; the version tested is commit `b47ac39`.
+- `--models` takes two Tesseract models that could read the print. Danish and Fraktur are the default and the only pair measured. If the first output line shows both models agreeing with under about 80% of the words, choose others or trust the result less.
+- `--measure` plants errors in a copy and counts how many each check catches on this document. Use it for a new kind of print; it doubles the time of the letter check.
+
+Look at every reported place on the image before changing anything; about half of the letter reports and most of the text reports are false. Read pages under `not_compared` by eye. An empty report is no certificate: tables, short lines, numbers, *ø* for *o* and, in Fraktur, *s* for *f* and *I* for *J* are not covered, and roughly a fifth of planted letter errors and a third of single missing words go unseen.
+
 ## Deliver
 
 Return the text or files, the scope you checked, and a short list of unresolved readings with page and position. For a batch, account for every page: done, failed, skipped for budget, unreadable. Report the route and its cost. Do not call a partial transcript complete, and do not present tests of the tools as accuracy. Ask the user to judge an image only when a reading matters and you could not settle it; show the span in context and let them confirm, flag or correct it without retyping.

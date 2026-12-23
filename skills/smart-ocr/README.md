@@ -2,7 +2,7 @@
 
 One self-contained Agent Skills package for faithful transcription of scans, PDFs and difficult scripts. It adapts to native image reading, existing text/ALTO, available local OCR or an authorized service. The default result is usable text with located uncertainties, rather than an obligatory review interface.
 
-The canonical skill is `skills/smart-ocr/`. It has no dependency on this repository or on Skard. `scripts/smart_ocr.py` runs the benchmarked route (three cheap readers vote, unsure pages go to Gemini 3.1 Pro) with the standard library and Gemini and OpenAI API keys; without code execution or keys, the instructions fall back to reading images directly. The benchmark that chose the route lives in the separate `ocr-lab` repository and is summarised in `references/evidence.md`. The line-diff helper is optional. Private scans and transcripts are excluded.
+The canonical skill is `skills/smart-ocr/`. It has no dependency on this repository or on Skard. `scripts/smart_ocr.py` runs the benchmarked route (three cheap readers vote, unsure pages go to Gemini 3.1 Pro) with the standard library and Gemini and OpenAI API keys; without code execution or keys, the instructions fall back to reading images directly. The benchmark that chose the route lives in the separate `ocr-lab` repository and is summarised in `references/evidence.md`. `scripts/local_checks.py` compares a finished text with the scans using Tesseract and, optionally, overlay-proof; it makes no model calls. The line-diff helper is optional. Private scans and transcripts are excluded.
 
 ## Use across products
 

@@ -26,6 +26,27 @@ What the numbers rest on:
 - **Referee for single spans.** Sending each disputed span to a fourth reader was not worth its price against sending the whole page to Pro.
 - **Limits.** Every reader ran once at temperature 1.0, so differences of two or three pages within a group are noise. Tables are the worst group for every route (Pro 3.3%, Opus 3.4% WER with order ignored); row structure was not scored. Arabic is eight pages from one book and Italian one book: no claims for either. Handwriting, phone photos and modern multi-column books were not in the set. Mistral OCR was not tested. Model names and prices are those of December 2026.
 
+## Local checks of finished text, December 2026
+
+`scripts/local_checks.py` was developed on 28 school plans in Norwegian and Danish print (about 690 pages, mostly read by Claude Opus) and then run on output of `smart_ocr.py`.
+
+Planted errors caught, with no outside word list:
+
+| Planted | 27 plans | 206 benchmark pages, shipped route |
+|---|---|---|
+| Missing line | 528 of 574 | 119 of 129 |
+| Repeated line | 533 of 574 | 115 of 129 |
+| Two missing words | 442 of 571 | 84 of 128 |
+| One missing word | 422 of 573 | 86 of 129 |
+| One wrong letter (prototype of the same rule, 23 plans) | 1,029 of 1,295 | not run |
+
+- **Text check on the plans:** 83 reports. One real fault, a page cut off after two lines (about 28 lines lost), gave five of them; a sample of the rest was checked and was false. An earlier version took its known words only from the document itself and missed that page in a four-page document, so a word both Tesseract models read on the page now counts as known.
+- **Text check on the shipped route:** three of the 206 pages had a dropped line by the benchmark's scoring. One was reported and two were listed as not comparable. Of 14 pages with an added line, four were reported and five not comparable. There were 45 reports, over half on table pages and nearly all false. Forty-two pages, mostly tables, could not be compared.
+- **Letter check on the plans (prototype):** 68 reports on 23 plans: 16 reading errors, 11 misprints or damaged letters that the transcription had put right, 41 false.
+- **Letter check on the shipped route:** four books, 137 pages, 29 letter reports, all looked up on the scans: 14 reading errors, 5 misprints or damaged letters put right, 1 undecided, 9 false. Thirteen of the errors were in one Fraktur book of 47 pages, among them *spirende* for *kimende* and *Realisme* for *Realismus*. The script had marked only 2 of the 14 as unsure; twelve were on pages Gemini Pro had reread. One of the four books gave no report.
+- **Tuned on the same pages:** the rule that ignores *ø* read as *o* was added after those four books and removed 10 false reports, so the share of true reports there is flattering. The Fraktur I/J rule was likewise added after the plans.
+- **Limits:** planted errors are single changes in long lines. Faint print lowered the catch rate for letters to 62% on one plan. No language but Norwegian and Danish, no handwriting and no modern multi-column book was tested.
+
 ## Nine-page print pilot, 1 October 2026
 
 The pilot used four tuning pages and five untouched pages across seven book witnesses. Two historical holdouts came from the same books as tuning pages; several other images were cached crops or reduced-resolution captures. These limits prevent a general claim about historical OCR accuracy.
