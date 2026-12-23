@@ -241,6 +241,19 @@ class LetterTests(unittest.TestCase):
             self.assertEqual(got['letters_not_checked'], ['p4'])
 
     @unittest.skipIf(os.name == 'nt', 'uses a shell stub')
+    def test_page_with_no_fitted_line_is_named_when_the_program_reports_no_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            job = Job(d, {f'p{n}': PAGE for n in range(1, 7)})
+            lc.alto_path(job.root / 'img' / 'p3.png', 'script/Fraktur', job.root / 'out').write_text(alto(''))   # no lines found
+            stub = job.root / 'overlay-proof'
+            stub.write_text(STUB.replace('        for r in rows:', """        for r in rows:
+            if r['page'] == 'p5' or (r['page'], r['id']) == ('p6', 'line_0'):
+                fh.write('\\t'.join([r['page'], r['id'], 'not set', 'why', '', '', r['text']]) + '\\n')"""))
+            stub.chmod(0o755)
+            got = job.run('--letters', '--overlay', str(stub))
+            self.assertEqual(got['letters_not_checked'], ['p3', 'p5'])
+
+    @unittest.skipIf(os.name == 'nt', 'uses a shell stub')
     def test_nothing_in_the_output_folder_is_deleted(self):
         with tempfile.TemporaryDirectory() as d:
             job = Job(d, {f'p{n}': PAGE for n in range(1, 5)})

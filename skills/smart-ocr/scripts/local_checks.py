@@ -562,13 +562,17 @@ def overlay_flags(program: str, images: dict[str, Path], altos: dict[str, Path],
     failed = {p: why for _, bad in done for p, why in bad.items()}
     if len(failed) == len(scans):
         raise RuntimeError(next(iter(failed.values())))
-    flags = defaultdict(list)
+    flags, unset = defaultdict(list), set()
     for finished in (f for d, _ in done for f in d):
         with open(finished / "flags.tsv", encoding="utf-8") as fh:
             for f in csv.DictReader(fh, delimiter="\t"):
                 if f["kind"] in ("swap", "unseen"):
                     flags[f["page"], f["line"]].append(f)
-    return flags, sorted(failed)
+                elif f["kind"] == "not set":
+                    unset.add((f["page"], f["line"]))
+    # a page none of whose lines were fitted is passed over without an error
+    empty = {p for p, placed in rows.items() if all(not r.text or (p, r.line.id) in unset for r in placed)}
+    return flags, sorted(empty | set(failed))
 
 
 def check_letters(program, images, texts, altos, seconds, use_first, fraktur, workers, seed) -> tuple[list[dict], list[str], dict | None]:
